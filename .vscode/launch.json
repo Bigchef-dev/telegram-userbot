@@ -1,0 +1,58 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "userbot-cli: check config",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--package=userbot-cli", "--bin=userbot-cli"],
+        "filter": { "name": "userbot-cli", "kind": "bin" }
+      },
+      "args": ["--env-file", "${workspaceFolder}/.env"],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"]
+    },
+    {
+      "name": "poc-mtproto: me",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--package=poc-mtproto", "--bin=poc-mtproto"],
+        "filter": { "name": "poc-mtproto", "kind": "bin" }
+      },
+      "args": ["--env-file", "${workspaceFolder}/.env", "me"],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"]
+    },
+    {
+      "name": "poc-mtproto: listen",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--package=poc-mtproto", "--bin=poc-mtproto"],
+        "filter": { "name": "poc-mtproto", "kind": "bin" }
+      },
+      "args": [
+        "--env-file",
+        "${workspaceFolder}/.env",
+        "listen",
+        "--include-incoming"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"]
+    },
+    {
+      "name": "poc-mtproto: poll-self-test",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--package=poc-mtproto", "--bin=poc-mtproto"],
+        "filter": { "name": "poc-mtproto", "kind": "bin" }
+      },
+      "args": ["--env-file", "${workspaceFolder}/.env", "poll-self-test"],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"]
+    }
+  ]
+}

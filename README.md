@@ -50,6 +50,17 @@ vérification est décrite dans
 Validation de la configuration d'environnement : `cargo run -p userbot-cli -- --env-file .env`
 (les secrets ne sont jamais affichés).
 
+## VS Code
+
+Configurations de lancement fournies dans [`.vscode/launch.json`](./.vscode/launch.json)
+(débogueur CodeLLDB, extension recommandée dans `.vscode/extensions.json`) :
+
+- `userbot-cli: check config` : valide `.env` sans connexion réseau ;
+- `poc-mtproto: me`, `poc-mtproto: listen`, `poc-mtproto: poll-self-test`.
+
+Les tâches `cargo: build`, `cargo: test`, `cargo: clippy` et
+`cargo: run userbot-cli (check config)` sont dans [`.vscode/tasks.json`](./.vscode/tasks.json).
+
 ## Base de données
 
 - le schéma est dans [`migrations/0001_baseline.sql`](./migrations/0001_baseline.sql)
