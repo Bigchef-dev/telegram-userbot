@@ -6,6 +6,7 @@ pub mod db;
 pub mod domain;
 pub mod error;
 pub mod logging;
+pub mod schedule;
 pub mod secret;
 pub mod services;
 pub mod telegram;

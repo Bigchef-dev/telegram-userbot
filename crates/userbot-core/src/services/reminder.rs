@@ -17,6 +17,7 @@ use crate::domain::status::{
 };
 use crate::domain::{ChatId, Entity, MessageId, SendMessageRequest, TelegramUserId};
 use crate::error::CoreError;
+use crate::schedule::{ScheduleClock, ScheduleError};
 use crate::services::audience::{EnsureSubscriberOptions, PollAudienceService, Recipient};
 use crate::services::execution::{ExecutionService, RetryPolicy, send_with_retry};
 use crate::services::payload::WorkflowPayload;
@@ -72,10 +73,11 @@ pub struct ReminderService {
     telegram: Arc<dyn TelegramGateway>,
     audience: Arc<PollAudienceService>,
     execution: Arc<ExecutionService>,
+    clock: ScheduleClock,
 }
 
 impl ReminderService {
-    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>) -> Self {
+    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>, clock: ScheduleClock) -> Self {
         let audience = Arc::new(PollAudienceService::new(pool.clone(), telegram.clone()));
         let execution = Arc::new(ExecutionService::new(pool.clone(), telegram.clone()));
         Self {
@@ -83,7 +85,18 @@ impl ReminderService {
             telegram,
             audience,
             execution,
+            clock,
         }
+    }
+
+    /// Fuseau et formatage des dates de planification.
+    pub fn clock(&self) -> &ScheduleClock {
+        &self.clock
+    }
+
+    /// Interprète une saisie de date (`.rappel planifier`) dans le fuseau configuré.
+    pub fn parse_schedule(&self, input: &str) -> Result<TimestampMillis, ScheduleError> {
+        self.clock.parse(input, TimestampMillis::now())
     }
 
     pub fn pool(&self) -> &SqlitePool {
@@ -776,9 +789,9 @@ impl ReminderService {
             "reminder.scheduled"
         );
         Ok(format!(
-            "Rappel planifié pour {} destinataire(s) à {}.",
+            "Rappel planifié pour {} destinataire(s) {}.",
             recipients.len(),
-            run_at.to_rfc3339()
+            self.clock.describe(run_at)
         ))
     }
 
@@ -1215,7 +1228,7 @@ mod tests {
     }
 
     fn service(db: &TestDb, gateway: Arc<dyn TelegramGateway>) -> ReminderService {
-        ReminderService::new(db.pool.clone(), gateway)
+        ReminderService::new(db.pool.clone(), gateway, ScheduleClock::default())
     }
 
     #[tokio::test]
@@ -1364,7 +1377,7 @@ mod tests {
     }
 
     fn self_service(db: &TestDb, gateway: Arc<dyn TelegramGateway>) -> ReminderService {
-        ReminderService::new(db.pool.clone(), gateway)
+        ReminderService::new(db.pool.clone(), gateway, ScheduleClock::default())
     }
 
     #[tokio::test]
@@ -1790,8 +1803,8 @@ mod tests {
         assert_eq!(
             message,
             format!(
-                "Rappel planifié pour 2 destinataire(s) à {}.",
-                run_at.to_rfc3339()
+                "Rappel planifié pour 2 destinataire(s) {}.",
+                ScheduleClock::default().describe(run_at)
             )
         );
 

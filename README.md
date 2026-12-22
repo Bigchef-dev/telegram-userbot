@@ -119,6 +119,19 @@ option, `list`, `select`, `status`, `users`, `msg`, `send`, `planifier`, `set`, 
 `delete`) et `.uncible` (désinscription du rappel d’une option, en réponse à l’option).
 `.sondage` répond encore `Commande inconnue. Utilisez .help`.
 
+Pour `.rappel planifier`, la date s’écrit simplement (heure obligatoire) :
+
+| Saisie | Effet |
+| --- | --- |
+| `18h30`, `18h`, `18:30` | aujourd’hui à cette heure, ou demain si l’heure est déjà passée |
+| `demain 9h`, `après-demain 10h`, `aujourd'hui 18h` | jour relatif + heure |
+| `24/12 18h30`, `24/12/2026 18:30` | date française (sans année : prochaine occurrence) |
+| `2026-12-24T18:00Z`, `2026-12-24T18:00` | ISO RFC 3339 (sans fuseau : interprétée dans `SCHEDULE_TIMEZONE`) |
+
+Les heures locales sont résolues dans le fuseau IANA `SCHEDULE_TIMEZONE` (`Europe/Paris`
+par défaut, changements d’heure inclus) ; la réponse de confirmation affiche l’heure
+locale et l’heure UTC.
+
 Pour répondre aux commandes depuis Telegram, lancer le listener avec `--reply-commands`
 et envoyer `.help`, `.rappel …` ou `.uncible` depuis ton client Telegram (message
 sortant) :

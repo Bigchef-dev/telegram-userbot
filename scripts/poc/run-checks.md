@@ -96,6 +96,11 @@ $BIN --env-file $ENV listen --include-incoming --reply-commands \
 - Les envois `.rappel send` partent immédiatement (tâches exécutées par le listener) ; les
   envois `.rappel planifier` restent `PENDING`/`SCHEDULED` en base jusqu'à ce que
   l'ordonnanceur de l'étape 3 les traite (`ExecutionService::find_due_task_ids`).
+- Dates de `.rappel planifier` (heure obligatoire) : `demain 9h`, `24/12 18h30`, `18h30`,
+  `2026-12-24T18:00Z`. Vérifier que la confirmation affiche l'heure locale et l'heure UTC
+  (ex. `le 24/12/2026 à 18h00 (UTC+01:00) — 17:00 UTC` avec `SCHEDULE_TIMEZONE=Europe/Paris`),
+  que `demain` sans heure répond `Précisez l’heure (ex. : demain 9h, 24/12 18h30).` et
+  qu'une saisie incomprise réaffiche l'usage.
 
 ### 3. Sondage public : métadonnées et octets d'option
 

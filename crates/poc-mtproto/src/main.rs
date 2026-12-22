@@ -408,7 +408,11 @@ async fn build_command_service(
     userbot_core::db::run_migrations(&pool)
         .await
         .map_err(core_to_anyhow)?;
-    let reminders = Arc::new(ReminderService::new(pool, gateway));
+    let reminders = Arc::new(ReminderService::new(
+        pool,
+        gateway,
+        config.schedule_timezone.clone(),
+    ));
     Ok(CommandService::new(vec![
         Arc::new(HelpCommandHandler),
         Arc::new(ReminderCommandHandler::new(reminders.clone())),

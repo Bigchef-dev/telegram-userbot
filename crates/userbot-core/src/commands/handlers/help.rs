@@ -19,7 +19,8 @@ Rappels
 .rappel status — état du rappel courant et envoi de chaque utilisateur
 .rappel msg <message> — définit le message du rappel
 .rappel send — envoie le rappel en DM à chaque votant
-.rappel planifier <date ISO> — planifie les DM pour chaque votant
+.rappel planifier <quand> — planifie les DM pour chaque votant
+  (ex. 18h30, demain 9h, 24/12 18h30, 2026-12-24T18:00Z)
 .rappel set <état> — état de l’option : EN_ATTENTE, SCHEDULED, EN_COURS ou FERME
 .rappel forget — oublie le rappel courant et annule ses envois
 .rappel delete — supprime définitivement le rappel courant et toutes ses données

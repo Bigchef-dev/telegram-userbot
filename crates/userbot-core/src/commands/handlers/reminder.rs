@@ -8,9 +8,9 @@ use crate::commands::handler::{CommandContext, CommandHandler};
 use crate::commands::parser::{CommandName, ParsedCommand};
 use crate::commands::reply::CommandReply;
 use crate::error::CoreError;
+use crate::schedule::ScheduleError;
 use crate::services::ReminderService;
 use crate::services::reminder::reply_text_entities;
-use crate::time::TimestampMillis;
 
 /// Nombre d'utilisateurs listés par `.rappel users`.
 pub const USERS_LIMIT: i64 = 20;
@@ -19,8 +19,12 @@ pub const USERS_LIMIT: i64 = 20;
 pub const RAPPEL_USAGE: &str = "Usage:
 .rappel [en réponse à une option]
 .rappel list | .rappel users | .rappel select <n> | .rappel status | .rappel forget | .rappel delete
-.rappel msg <message> | .rappel send | .rappel planifier <date ISO>
+.rappel msg <message> | .rappel send
+.rappel planifier <quand> — ex. demain 9h, 24/12 18h30, 18h30, 2026-12-24T18:00Z
 .rappel set <EN_ATTENTE|SCHEDULED|EN_COURS|FERME>";
+
+/// Réponse quand une date est reconnue sans heure (`.rappel planifier demain`).
+pub const MISSING_TIME_TEXT: &str = "Précisez l’heure (ex. : demain 9h, 24/12 18h30).";
 
 /// Réponse quand `.rappel set` est utilisé sans état.
 pub const SET_USAGE: &str = "Usage: .rappel set <état>
@@ -123,14 +127,16 @@ impl CommandHandler for ReminderCommandHandler {
             Some("send") if args.is_empty() => {
                 Ok(text(self.reminders.send(context.user_id).await?))
             }
-            Some("planifier") if args.len() == 1 => {
-                let Some(run_at) = args
-                    .first()
-                    .and_then(|value| TimestampMillis::parse_rfc3339(value))
-                else {
+            Some("planifier") => {
+                let when = after_keyword(&command.raw_args, "planifier").trim();
+                if when.is_empty() {
                     return Ok(text(RAPPEL_USAGE.to_owned()));
-                };
-                Ok(text(self.reminders.plan(context.user_id, run_at).await?))
+                }
+                match self.reminders.parse_schedule(when) {
+                    Ok(run_at) => Ok(text(self.reminders.plan(context.user_id, run_at).await?)),
+                    Err(ScheduleError::MissingTime) => Ok(text(MISSING_TIME_TEXT.to_owned())),
+                    Err(_) => Ok(text(RAPPEL_USAGE.to_owned())),
+                }
             }
             _ => Ok(text(RAPPEL_USAGE.to_owned())),
         }
@@ -147,14 +153,20 @@ mod tests {
         ChatId, Entity, MessageId, OptionBytes, PollOptionSnapshot, PollSnapshot, ReplyRef,
         TelegramUserId,
     };
+    use crate::schedule::ScheduleClock;
     use crate::services::payload::WorkflowPayload;
     use crate::services::reminder::NO_CURRENT_REMINDER_TEXT;
     use crate::test_support::{FakeTelegramGateway, TestDb};
+    use crate::time::TimestampMillis;
 
     const CHAT_ID: ChatId = ChatId(-100_123);
 
     fn service(db: &TestDb, gateway: Arc<FakeTelegramGateway>) -> CommandService {
-        let reminders = Arc::new(ReminderService::new(db.pool.clone(), gateway));
+        let reminders = Arc::new(ReminderService::new(
+            db.pool.clone(),
+            gateway,
+            ScheduleClock::default(),
+        ));
         CommandService::new(vec![Arc::new(ReminderCommandHandler::new(reminders))])
     }
 
@@ -205,8 +217,9 @@ mod tests {
             ".rappel inconnu",
             ".rappel select abc",
             ".rappel select",
-            ".rappel planifier demain",
+            ".rappel planifier",
             ".rappel planifier 2026-01-01 extra",
+            ".rappel planifier demain 25h",
             ".rappel msg",
             ".rappel send extra",
         ] {
@@ -331,7 +344,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn planifier_schedules_the_current_reminder() {
+    async fn planifier_requires_an_explicit_hour() {
+        let db = TestDb::new().await;
+        let service = service(&db, gateway());
+        service
+            .dispatch(".rappel", &context(".rappel", Some(option_reply())))
+            .await;
+        for text in [".rappel planifier demain", ".rappel planifier 24/12"] {
+            let reply = service.dispatch(text, &context(text, None)).await;
+            assert_eq!(reply.text, MISSING_TIME_TEXT, "{text}");
+        }
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn planifier_accepts_iso_and_simple_formats() {
         let db = TestDb::new().await;
         let service = service(&db, gateway());
         service
@@ -347,10 +374,22 @@ mod tests {
         assert_eq!(
             reply.text,
             format!(
-                "Rappel planifié pour 1 destinataire(s) à {}.",
-                run_at.to_rfc3339()
+                "Rappel planifié pour 1 destinataire(s) {}.",
+                ScheduleClock::default().describe(run_at)
             )
         );
+
+        // Saisie naturelle : « demain 9h » est toujours au moins à 1 minute dans le futur.
+        let text = ".rappel planifier demain 9h";
+        let reply = service.dispatch(text, &context(text, None)).await;
+        assert!(
+            reply
+                .text
+                .starts_with("Rappel planifié pour 1 destinataire(s) le "),
+            "{}",
+            reply.text
+        );
+        assert!(reply.text.contains("UTC"), "{}", reply.text);
         db.cleanup().await;
     }
 }

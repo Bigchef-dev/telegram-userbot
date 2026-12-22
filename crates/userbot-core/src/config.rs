@@ -3,6 +3,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use crate::schedule::ScheduleClock;
 use crate::secret::SecretString;
 
 pub const DEFAULT_SERVICE_NAME: &str = "telegram-user-message";
@@ -87,6 +88,8 @@ pub struct RuntimeConfig {
     pub autoconnect: bool,
     pub service_name: String,
     pub export_retention: Option<Duration>,
+    /// Fuseau IANA utilisé pour interpréter les dates saisies (`.rappel planifier`).
+    pub schedule_timezone: ScheduleClock,
 }
 
 impl RuntimeConfig {
@@ -131,6 +134,11 @@ impl RuntimeConfig {
         let autoconnect = bool_from_env(env, "TELEGRAM_AUTOCONNECT", true)?;
         let service_name =
             optional(env, "SERVICE_NAME").unwrap_or_else(|| DEFAULT_SERVICE_NAME.to_owned());
+        let schedule_timezone = match optional(env, "SCHEDULE_TIMEZONE") {
+            Some(value) => ScheduleClock::named(&value)
+                .map_err(|error| ConfigError::invalid("SCHEDULE_TIMEZONE", error.to_string()))?,
+            None => ScheduleClock::default(),
+        };
         let export_retention = match optional(env, "EXPORT_RETENTION_DAYS") {
             Some(value) => {
                 let days = value.parse::<u64>().map_err(|error| {
@@ -159,6 +167,7 @@ impl RuntimeConfig {
             autoconnect,
             service_name,
             export_retention,
+            schedule_timezone,
         };
         config.validate()?;
         Ok(config)
@@ -345,6 +354,7 @@ mod tests {
         assert!(!config.autoconnect);
         assert_eq!(config.service_name, DEFAULT_SERVICE_NAME);
         assert_eq!(config.export_retention, Some(DEFAULT_EXPORT_RETENTION));
+        assert_eq!(config.schedule_timezone.name(), "Europe/Paris");
     }
 
     #[test]
@@ -400,6 +410,22 @@ mod tests {
         env.insert("LOG_LEVEL".into(), "info".into());
         env.insert("API_ID".into(), "0".into());
         assert!(RuntimeConfig::from_map(&env, Path::new("/srv/app")).is_err());
+    }
+
+    #[test]
+    fn uses_configured_schedule_timezone_and_rejects_unknown() {
+        let mut env = map(&[
+            ("API_ID", "42"),
+            ("API_HASH", "hash"),
+            ("SESSION_STRING", "session"),
+            ("SCHEDULE_TIMEZONE", "UTC"),
+        ]);
+        let config = RuntimeConfig::from_map(&env, Path::new("/srv/app")).unwrap();
+        assert_eq!(config.schedule_timezone.name(), "UTC");
+
+        env.insert("SCHEDULE_TIMEZONE".into(), "Mars/Olympus".into());
+        let error = RuntimeConfig::from_map(&env, Path::new("/srv/app")).unwrap_err();
+        assert!(matches!(error, ConfigError::Invalid { key, .. } if key == "SCHEDULE_TIMEZONE"));
     }
 
     #[test]

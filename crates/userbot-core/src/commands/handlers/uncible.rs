@@ -85,7 +85,11 @@ mod tests {
             multiple_choice: false,
             quiz: false,
         }));
-        let reminders = Arc::new(ReminderService::new(db.pool.clone(), gateway));
+        let reminders = Arc::new(ReminderService::new(
+            db.pool.clone(),
+            gateway,
+            crate::schedule::ScheduleClock::default(),
+        ));
         CommandService::new(vec![Arc::new(UncibleCommandHandler::new(reminders))])
     }
 
@@ -130,7 +134,11 @@ mod tests {
         let db = TestDb::new().await;
         // Réponse à un message qui n'est pas un sondage : le gateway de test n'en connaît pas.
         let gateway_empty = Arc::new(FakeTelegramGateway::new());
-        let reminders = Arc::new(ReminderService::new(db.pool.clone(), gateway_empty));
+        let reminders = Arc::new(ReminderService::new(
+            db.pool.clone(),
+            gateway_empty,
+            crate::schedule::ScheduleClock::default(),
+        ));
         let service = CommandService::new(vec![Arc::new(UncibleCommandHandler::new(reminders))]);
         let reply = service
             .dispatch(

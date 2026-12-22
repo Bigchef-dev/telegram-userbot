@@ -154,6 +154,10 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
       (`domain::status`).
 - [x] `.rappel` : sélection depuis réponse, `list`, `select`, `users`, `status`, `forget`,
       `delete`, `msg` (entités découpées), `send`, `planifier`, `set`.
+- [x] Dates de `.rappel planifier` lisibles : `18h30`, `demain 9h`, `24/12 18h30`, ISO
+      RFC 3339 ; heure obligatoire ; heures locales résolues en fuseau IANA
+      (`SCHEDULE_TIMEZONE`, `Europe/Paris` par défaut, DST via `jiff` — `chrono-tz`
+      écarté car signalé non maintenu par RUSTSEC) ; confirmation locale + UTC.
 - [ ] `.sondage` (sélection, campagnes, envoi/reprise, statut, export CSV) — prochain bloc.
 - [x] `PollAudienceService` : seul écrivain des subscriptions/deliveries d’audience,
       exclusion opérateur, `ensure_subscriber`, `active_recipients`,
