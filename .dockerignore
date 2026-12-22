@@ -1,0 +1,12 @@
+.git
+.github
+.env
+.env.*
+node_modules
+dist
+coverage
+data
+telegram-user-rs
+token.md
+*.session.json
+*.log

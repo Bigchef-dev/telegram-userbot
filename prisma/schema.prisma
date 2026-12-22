@@ -1,0 +1,154 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  idTelegram          BigInt         @id @map("id_telegram")
+  username            String?
+  displayName         String?        @map("display_name")
+  currentReminderRef  String?        @map("current_reminder_ref")
+  currentPollRef      String?        @map("current_poll_ref")
+  lastImmediateSendAt DateTime?      @map("last_immediate_send_at")
+  subscriptions       Subscription[]
+  deliveries          Delivery[]
+  createdAt           DateTime       @default(now()) @map("created_at")
+  updatedAt           DateTime       @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Workflow {
+  id            String         @id @default(uuid())
+  nom           String
+  isActive      Boolean        @default(true) @map("is_active")
+  triggers      Trigger[]
+  steps         WorkflowStep[]
+  subscriptions Subscription[]
+  campaignRuns  CampaignRun[]
+
+  @@map("workflows")
+}
+
+model Trigger {
+  id           String        @id @default(uuid())
+  workflowId   String        @map("workflow_id")
+  triggerType  String        @map("trigger_type")
+  extRef       String        @map("ext_ref")
+  isActive     Boolean       @default(true) @map("is_active")
+  status       String        @default("EN_ATTENTE")
+  workflow     Workflow      @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  deliveries   Delivery[]
+  campaignRuns CampaignRun[]
+
+  @@unique([triggerType, extRef])
+  @@index([extRef])
+  @@map("triggers")
+}
+
+model WorkflowStep {
+  id            String          @id @default(uuid())
+  workflowId    String          @map("workflow_id")
+  stepOrder     Int             @map("step_order")
+  actionType    String          @map("action_type")
+  configPayload Json            @map("config_payload")
+  workflow      Workflow        @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  tasks         ExecutionTask[]
+  deliveries    Delivery[]
+
+  @@unique([workflowId, stepOrder])
+  @@map("workflow_steps")
+}
+
+model Subscription {
+  id         String          @id @default(uuid())
+  userId     BigInt          @map("user_id")
+  workflowId String          @map("workflow_id")
+  status     String          @default("ACTIVE")
+  user       User            @relation(fields: [userId], references: [idTelegram], onDelete: Cascade)
+  workflow   Workflow        @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  tasks      ExecutionTask[]
+  deliveries Delivery[]
+  createdAt  DateTime        @default(now()) @map("created_at")
+
+  @@unique([userId, workflowId])
+  @@map("subscriptions")
+}
+
+model Delivery {
+  id                String          @id @default(uuid())
+  userId            BigInt          @map("user_id")
+  triggerId         String          @map("trigger_id")
+  subscriptionId    String          @map("subscription_id")
+  stepId            String          @map("step_id")
+  mode              String
+  status            String          @default("PENDING")
+  chatId            String?         @map("chat_id")
+  runId             String?         @map("run_id")
+  externalMessageId String?         @map("external_message_id")
+  scheduledFor      DateTime?       @map("scheduled_for")
+  sentAt            DateTime?       @map("sent_at")
+  attempts          Int             @default(0)
+  lastError         String?         @map("last_error")
+  user              User            @relation(fields: [userId], references: [idTelegram], onDelete: Cascade)
+  trigger           Trigger         @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  subscription      Subscription    @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  step              WorkflowStep    @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  run               CampaignRun?    @relation(fields: [runId], references: [id], onDelete: SetNull)
+  tasks             ExecutionTask[]
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  @@index([triggerId, userId, createdAt])
+  @@index([status, scheduledFor])
+  @@index([runId])
+  @@map("deliveries")
+}
+
+model CampaignRun {
+  id             String     @id @default(uuid())
+  workflowId     String     @map("workflow_id")
+  triggerId      String     @map("trigger_id")
+  status         String     @default("RUNNING")
+  startedAt      DateTime   @default(now()) @map("started_at")
+  finishedAt     DateTime?  @map("finished_at")
+  targetCount    Int        @default(0) @map("target_count")
+  sentCount      Int        @default(0) @map("sent_count")
+  failedCount    Int        @default(0) @map("failed_count")
+  cancelledCount Int        @default(0) @map("cancelled_count")
+  operatorId     BigInt?    @map("operator_id")
+  messageText    String?    @map("message_text")
+  workflow       Workflow   @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  trigger        Trigger    @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  deliveries     Delivery[]
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  @@index([workflowId, startedAt])
+  @@index([triggerId, startedAt])
+  @@map("campaign_runs")
+}
+
+model ExecutionTask {
+  id             String       @id @default(uuid())
+  subscriptionId String       @map("subscription_id")
+  stepId         String       @map("step_id")
+  runAt          DateTime     @map("run_at")
+  status         String       @default("PENDING")
+  attempts       Int          @default(0)
+  externalId     String?      @map("external_id")
+  deliveryId     String?      @map("delivery_id")
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  step           WorkflowStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  delivery       Delivery?    @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at")
+
+  @@index([status, runAt])
+  @@index([deliveryId])
+  @@map("execution_tasks")
+}

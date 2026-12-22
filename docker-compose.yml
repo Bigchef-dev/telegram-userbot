@@ -1,0 +1,8 @@
+services:
+  app:
+    build: .
+    env_file: .env
+    volumes:
+      - sqlite_data:/app/data
+volumes:
+  sqlite_data:

@@ -1,0 +1,16 @@
+title = "Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "telegram-session-string"
+description = "Telegram teleproto/Telethon StringSession"
+regex = '''\b1[A-Za-z0-9+/]{150,}={0,2}\b'''
+tags = ["telegram", "secret"]
+
+[allowlist]
+description = "Known safe placeholders and documentation examples"
+paths = [
+  '''^\.env\.example$''',
+]

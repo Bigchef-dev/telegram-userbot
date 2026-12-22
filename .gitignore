@@ -1,0 +1,18 @@
+node_modules
+.env
+.env.*
+!.env.example
+dist
+coverage
+*.log
+data/*.db
+data/exports/
+
+# Secrets et sessions locales
+token.md
+*.session.json
+*.pem
+*.key
+
+# Build Rust
+telegram-user-rs/target/
