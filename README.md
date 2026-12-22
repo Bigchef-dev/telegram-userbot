@@ -34,6 +34,88 @@ Règles d'architecture :
 - Rust stable (édition 2024, `rust-version = "1.94"`)
 - Docker (build de l'image et vérifications de sécurité)
 
+## Mini tutoriel
+
+### 1. Préparer l'environnement
+
+Créer un fichier `.env` à la racine (jamais commité) à partir de `.env.example` et
+renseigner `API_ID`, `API_HASH` et `SESSION_STRING` (généré par `token.ts` de l'ancien
+projet NestJS). Pour la base locale, `DB_PATH=./data/telegram.db` évite l'ambiguïté du
+`DATABASE_URL=file:../data/telegram.db` hérité de Prisma.
+
+```bash
+cp .env.example .env
+# éditer .env
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo build --workspace
+```
+
+### 2. Valider la configuration (sans réseau)
+
+```bash
+DB_PATH=./data/telegram.db cargo run -p userbot-cli -- --env-file .env
+```
+
+Sortie attendue : `configuration valide : api_id=…, db_path=…, log_level=…`. Les secrets
+ne sont jamais affichés.
+
+### 3. Importer la session Telegram (une fois)
+
+```bash
+cargo run -p poc-mtproto -- --env-file .env import-session --check
+```
+
+Sortie attendue : `{"imported":true,"authorized":true,...}`. La session est écrite dans
+`poc.session.json` (permissions `0600`, ignoré par Git).
+
+### 4. Vérifier le compte connecté
+
+```bash
+cargo run -p poc-mtproto -- --env-file .env me
+```
+
+Sortie attendue : `{"authorized":true,"display_name":...,"self_id":...,"username":...}`.
+
+### 5. Tester la réception de messages
+
+```bash
+cargo run -p poc-mtproto -- --env-file .env listen --include-incoming --self-ping "Ping POC 😀"
+```
+
+Le `--self-ping` envoie un message à soi-même après connexion puis affiche l'update reçu :
+texte brut et entités UTF-16 (ex. `{"className":"MessageEntityBold","offset":0,"length":11}`).
+`Ctrl+C` pour arrêter.
+
+### 6. Tester un sondage public de bout en bout
+
+```bash
+cargo run -p poc-mtproto -- --env-file .env poll-self-test
+```
+
+Crée un sondage public dans les messages enregistrés, le relit, vote, puis récupère les
+votants (`voters.user_ids`).
+
+### 7. Autres commandes utiles
+
+```bash
+cargo run -p poc-mtproto -- --env-file .env link <chat_id> <message_id>
+cargo run -p poc-mtproto -- --env-file .env dm <chat_id> "Texte"
+cargo run -p poc-mtproto -- --env-file .env export <chat_id>
+cargo run -p poc-mtproto -- --env-file .env participants <chat_id>
+cargo run -p poc-mtproto -- --env-file .env poll-inspect <chat_id> <message_id>
+cargo run -p poc-mtproto -- --env-file .env poll-votes <chat_id> <message_id> --all
+cargo run -p poc-mtproto -- --env-file .env --help
+```
+
+La procédure complète (12 vérifications, critères go/no-go) est dans
+[`scripts/poc/run-checks.md`](./scripts/poc/run-checks.md).
+
+### 8. Dans VS Code
+
+`Ctrl+Shift+D` puis choisir une configuration de [`.vscode/launch.json`](./.vscode/launch.json)
+(`poc-mtproto: import-session`, `poc-mtproto: me`, `poc-mtproto: listen`,
+`userbot-cli: check config`) et appuyer sur `F5`.
+
 ## Commandes
 
 ```bash

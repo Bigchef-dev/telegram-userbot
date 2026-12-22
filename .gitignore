@@ -4,6 +4,7 @@
 scripts/poc/out/
 .env
 .env.*
+!.env.example
 *.log
 *.pem
 *.key
