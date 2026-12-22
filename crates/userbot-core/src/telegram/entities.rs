@@ -199,4 +199,18 @@ mod tests {
         assert_eq!(back[1].string_field("url"), Some("https://t.me/x"));
         assert_eq!(back[2].integer_field("userId"), Some(796436879));
     }
+
+    #[test]
+    fn stored_format_serialization_preserves_user_id_string() {
+        let json = r#"{"className":"MessageEntityMentionName","offset":427,"length":5,"userId":"796436879"}"#;
+        let entity: Entity = serde_json::from_str(json).unwrap();
+        assert_eq!(entity.string_field("userId"), Some("796436879"));
+        let serialized = serde_json::to_string(&entity).unwrap();
+        let value: Value = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(value["className"], "MessageEntityMentionName");
+        assert_eq!(value["offset"], 427);
+        assert_eq!(value["length"], 5);
+        assert_eq!(value["userId"], "796436879");
+        assert!(value["userId"].is_string());
+    }
 }

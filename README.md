@@ -14,10 +14,10 @@ Le suivi de la migration est dans [`PLAN_CHECKLIST.md`](./PLAN_CHECKLIST.md).
 Cargo.toml            Workspace Cargo (resolver 3, edition 2024, lints stricts)
 crates/
   userbot-core/       Bibliothèque cœur agnostique hôte
+  userbot-cli/        CLI headless (configuration d'environnement)
   poc-mtproto/        CLI de vérification POC MTProto
 migrations/           Migrations SQL versionnées
 scripts/
-  check_vocabulary.py Contrôle de vocabulaire inclusif
   poc/                Procédure et requêtes de vérification POC
 .github/workflows/    CI, sécurité et publication Docker
 ```
@@ -31,9 +31,8 @@ Règles d'architecture :
 
 ## Prérequis
 
-- Rust stable (édition 2024, `rust-version = "1.89"`)
+- Rust stable (édition 2024, `rust-version = "1.94"`)
 - Docker (build de l'image et vérifications de sécurité)
-- Python 3 pour le contrôle de vocabulaire
 
 ## Commandes
 
@@ -48,13 +47,38 @@ Le POC MTProto se lance avec `target/debug/poc-mtproto --help`. Sa procédure de
 vérification est décrite dans
 [`scripts/poc/run-checks.md`](./scripts/poc/run-checks.md).
 
+Validation de la configuration d'environnement : `cargo run -p userbot-cli -- --env-file .env`
+(les secrets ne sont jamais affichés).
+
+## Base de données
+
+- le schéma est dans [`migrations/0001_baseline.sql`](./migrations/0001_baseline.sql)
+  (parité Prisma, idempotent) ;
+- `userbot_core::db::run_migrations` applique les migrations en attente et enregistre
+  l'état dans `_sqlx_migrations` ;
+- adoption d'une base existante créée par `prisma db push` : sauvegarder le fichier
+  SQLite, puis démarrer le service ; la baseline ne recrée pas les tables existantes ;
+- les colonnes `DATETIME` Prisma sont lues et écrites comme entiers millisecondes UTC
+  (`userbot_core::time::TimestampMillis`) ; chaque `UPDATE` écrit explicitement
+  `updated_at` ;
+- les chemins relatifs de `DATABASE_URL` sont résolus par rapport au répertoire courant
+  (`--base-dir` côté pont mobile). Pour une base legacy située dans `data/telegram.db`,
+  préférer `DB_PATH=./data/telegram.db` ou `DATABASE_URL=file:./data/telegram.db`.
+
+Test de compatibilité optionnel sur une copie de la base legacy :
+
+```bash
+cp data/telegram.db /tmp/legacy-telegram.db
+TELEGRAM_LEGACY_DB=/tmp/legacy-telegram.db cargo test -p userbot-core --test legacy_db_compat
+```
+
 ## Sécurité et secrets
 
 Ne jamais committer `.env`, `token.md`, `*.session.json`, une clé privée ou une session
 Telegram. Les secrets sont fournis par l'environnement ou un fichier externe au dépôt.
 
 ```bash
-python3 scripts/check_vocabulary.py
+typos
 gitleaks detect --config .gitleaks.toml --redact --verbose
 cargo deny check
 ```
@@ -68,7 +92,8 @@ Dans GitHub :
 
 ## CI/CD
 
-- [`ci.yml`](./.github/workflows/ci.yml) : `fmt`, `clippy`, tests Rust et vocabulaire ;
+- [`ci.yml`](./.github/workflows/ci.yml) : `fmt`, `clippy`, tests Rust et vérification
+  orthographique (`typos`) ;
 - [`security.yml`](./.github/workflows/security.yml) : gitleaks, `cargo-deny`,
   dependency review et planification hebdomadaire ;
 - [`docker.yml`](./.github/workflows/docker.yml) : build sur les PR et publication sur

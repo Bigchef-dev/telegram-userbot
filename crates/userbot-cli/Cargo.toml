@@ -1,0 +1,14 @@
+[package]
+name = "userbot-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+userbot-core = { path = "../userbot-core" }
+
+[lints]
+workspace = true

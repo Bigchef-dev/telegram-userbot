@@ -1,8 +1,9 @@
-FROM rust:1.89-bookworm AS build
+FROM rust:1.94-bookworm AS build
 
 WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
+COPY migrations ./migrations
 COPY crates ./crates
 
 RUN cargo build --release --locked -p poc-mtproto

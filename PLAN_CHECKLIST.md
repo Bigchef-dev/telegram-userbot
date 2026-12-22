@@ -12,8 +12,9 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 - [x] Dépendances épinglées : `grammers 0.12`, `grammers-session 0.12` sans défaut `sqlite-storage`,
       `tokio 1.55`, `serde`, `thiserror 2`, `clap 4.6`.
 - [x] Démo mobile sans OpenSSL ni C++ applicatif ; SQLite bundled prévu pour l’Étape 1.
-- [ ] Décider du stockage des migrations et du mode d’adoption d’une base existante
-      (`prisma db push`, sans `_prisma_migrations`).
+- [x] Migrations versionnées dans `migrations/` avec baseline SQL idempotent et adoption
+      d’une base existante (`prisma db push`, sans `_prisma_migrations`) via
+      `_sqlx_migrations`.
 
 ## Étape 0 — POC MTProto et workspace
 
@@ -112,31 +113,32 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 
 ### Points techniques à trancher à l’Étape 1
 
-- [ ] Format des timestamps : codec dédié `PrismaDateTime` (INTEGER millisecondes UTC)
-      et écriture explicite de `updated_at` dans chaque `UPDATE`.
-- [ ] Migrations SQLite : baseline idempotent, procédure de sauvegarde/adoption,
-      création/marquage `_sqlx_migrations`, conservation des colonnes legacy.
-- [ ] Requêtes `sqlx` runtime (pas de macros `query!`) pour la cross-compilation.
-- [ ] `RuntimeConfig` : `SESSION_STRING` optionnelle si `autoconnect = false`.
-- [ ] Redaction logs : secrets en newtypes avec `Debug` masqué + couche `tracing`
-      censurant `session`, `sessionString`, `apiHash`, `*.session`, `*.sessionString`,
-      `*.apiHash` ; sink mémoire/broadcast jamais non redigé.
+- [x] Format des timestamps : `TimestampMillis` (INTEGER millisecondes UTC) et écriture
+      explicite de `updated_at` dans chaque `UPDATE`.
+- [x] Migrations SQLite : baseline idempotente, colonnes legacy conservées,
+      enregistrement dans `_sqlx_migrations` (sauvegarde du fichier avant adoption).
+- [x] Requêtes `sqlx` runtime (pas de macros `query!`) pour la cross-compilation ; seule
+      la macro `migrate!` lit le dossier `migrations/` à la compilation.
+- [x] `RuntimeConfig` : `SESSION_STRING` optionnelle si `autoconnect = false`.
+- [x] Redaction logs : `SecretString` avec `Debug` masqué + couche `tracing` censurant
+      `session`, `sessionString`, `apiHash`, `*.session`, `*.sessionString`, `*.apiHash` ;
+      sink mémoire/broadcast alimenté avec les enregistrements déjà expurgés.
 - [ ] Validations sondage : public, `PeerChannel`, au moins une réponse ; bloquer les
-      groupes basiques.
+      groupes basiques (implémentation à l’Étape 2).
 
 ## Étape 1 — Config, logs, base de données
 
-- [ ] `RuntimeConfig` typé + `validate()` fail-fast (api_id > 0, intervalles, chemins).
-- [ ] Mapping env → `RuntimeConfig` dans `userbot-cli` ; `DATABASE_URL=file:…` converti
+- [x] `RuntimeConfig` typé + `validate()` fail-fast (api_id > 0, intervalles, chemins).
+- [x] Mapping env → `RuntimeConfig` dans `userbot-cli` ; `DATABASE_URL=file:…` converti
       en chemin absolu.
-- [ ] Logging `tracing` JSON par défaut, pretty optionnel, redaction complète.
-- [ ] Sink de logs mémoire/broadcast pour l’UI mobile.
-- [ ] Pool SQLite : WAL, `busy_timeout`, `foreign_keys=ON`, connexions limitées.
-- [ ] Migrations SQL parité Prisma + baseline idempotent.
-- [ ] Repositories et types timestamps ms ; `updated_at` explicite.
-- [ ] Test de compatibilité sur copie de `data/telegram.db` (schéma, timestamps,
+- [x] Logging `tracing` JSON par défaut, pretty optionnel, redaction complète.
+- [x] Sink de logs mémoire/broadcast pour l’UI mobile.
+- [x] Pool SQLite : WAL, `busy_timeout`, `foreign_keys=ON`, connexions limitées.
+- [x] Migrations SQL parité Prisma + baseline idempotent.
+- [x] Repositories et types timestamps ms ; `updated_at` explicite.
+- [x] Test de compatibilité sur copie de `data/telegram.db` (schéma, timestamps,
       `config_payload` avec entités).
-- [ ] Tests de non-régression de la sérialisation `Entity` (`className`, offsets UTF-16,
+- [x] Tests de non-régression de la sérialisation `Entity` (`className`, offsets UTF-16,
       `userId` chaîne).
 
 ## Étape 2 — Domaine, commandes et services

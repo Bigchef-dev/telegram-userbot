@@ -1,0 +1,69 @@
+[files]
+extend-exclude = [
+    "node_modules",
+    "dist",
+    "target",
+    "telegram-user-rs",
+    "data",
+    "Cargo.lock",
+]
+
+[default]
+locale = "en"
+
+# Mots français courants qui coïncident avec des fautes anglaises connues.
+[default.extend-words]
+adresse = "adresse"
+algorithme = "algorithme"
+construit = "construit"
+effet = "effet"
+formate = "formate"
+installe = "installe"
+ressemble = "ressemble"
+valide = "valide"
+seconde = "seconde"
+cours = "cours"
+environnement = "environnement"
+grammers = "grammers"
+adresses = "adresses"
+authentification = "authentification"
+autorisation = "autorisation"
+autorisations = "autorisations"
+commandes = "commandes"
+complet = "complet"
+"complète" = "complète"
+"complètes" = "complètes"
+contraintes = "contraintes"
+copie = "copie"
+copies = "copies"
+exemple = "exemple"
+exemples = "exemples"
+existant = "existant"
+existante = "existante"
+existantes = "existantes"
+explicite = "explicite"
+explicites = "explicites"
+exponentiel = "exponentiel"
+groupe = "groupe"
+groupes = "groupes"
+incomplet = "incomplet"
+"incomplète" = "incomplète"
+intervalles = "intervalles"
+invalide = "invalide"
+invalides = "invalides"
+issu = "issu"
+limite = "limite"
+limites = "limites"
+persistance = "persistance"
+pont = "pont"
+remplacement = "remplacement"
+remplacements = "remplacements"
+sur = "sur"
+"sûr" = "sûr"
+
+[default.extend-identifiers]
+grammers = "grammers"
+Grammers = "Grammers"
+grammers_client = "grammers_client"
+grammers_session = "grammers_session"
+grammers_gateway = "grammers_gateway"

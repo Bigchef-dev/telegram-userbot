@@ -1,3 +1,4 @@
+use crate::config::ConfigError;
 use crate::domain::TelegramError;
 
 /// Erreurs remontées par le cœur (`userbot-core`).
@@ -11,6 +12,14 @@ pub enum CoreError {
     InvalidSession(String),
     #[error("erreur du stockage de session : {0}")]
     SessionStore(String),
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("erreur base de données : {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("migration impossible : {0}")]
+    Migration(String),
+    #[error("initialisation des logs impossible : {0}")]
+    Logging(String),
     #[error(transparent)]
     Telegram(#[from] TelegramError),
 }

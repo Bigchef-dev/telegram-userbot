@@ -7,3 +7,12 @@ scripts/poc/out/
 *.log
 *.pem
 *.key
+
+# Artefacts locaux / legacy NestJS
+node_modules/
+dist/
+coverage/
+data/*.db
+data/exports/
+token.md
+telegram-user-rs/
