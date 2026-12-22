@@ -1534,6 +1534,7 @@ dependencies = [
  "grammers-client",
  "serde_json",
  "tokio",
+ "tracing",
  "userbot-core",
 ]
 

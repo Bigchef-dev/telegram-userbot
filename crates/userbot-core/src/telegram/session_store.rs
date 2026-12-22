@@ -81,23 +81,69 @@ pub trait SessionStore: Send + Sync + 'static {
 }
 
 /// Stockage fichier pour le CLI/POC (permissions 0600 sur Unix).
+///
+/// Un verrou exclusif (`<fichier>.lock`) est pris au premier accès et conservé tant que le
+/// store vit : Telegram ne délivre les updates qu'à une seule connexion par clé de session,
+/// donc deux processus partageant le même fichier de session casseraient l'écoute du premier.
 pub struct FileSessionStore {
     path: PathBuf,
+    lock: std::sync::Mutex<Option<std::fs::File>>,
 }
 
 impl FileSessionStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            lock: std::sync::Mutex::new(None),
+        }
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        let mut name = self.path.as_os_str().to_os_string();
+        name.push(".lock");
+        PathBuf::from(name)
+    }
+
+    fn acquire_lock(&self) -> Result<(), CoreError> {
+        let mut guard = self
+            .lock
+            .lock()
+            .map_err(|_| CoreError::SessionStore("verrou de session empoisonné".to_owned()))?;
+        if guard.is_some() {
+            return Ok(());
+        }
+        let lock_path = self.lock_path();
+        if let Some(parent) = lock_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        match file.try_lock() {
+            Ok(()) => {
+                *guard = Some(file);
+                Ok(())
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                Err(CoreError::SessionLocked(self.path.display().to_string()))
+            }
+            Err(std::fs::TryLockError::Error(err)) => Err(err.into()),
+        }
     }
 }
 
 #[async_trait]
 impl SessionStore for FileSessionStore {
     async fn load(&self) -> Result<Option<SessionBlob>, CoreError> {
+        self.acquire_lock()?;
         match tokio::fs::read(&self.path).await {
             Ok(bytes) => Ok(Some(SessionBlob::from_bytes(bytes))),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -106,6 +152,7 @@ impl SessionStore for FileSessionStore {
     }
 
     async fn save(&self, blob: &SessionBlob) -> Result<(), CoreError> {
+        self.acquire_lock()?;
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -121,6 +168,7 @@ impl SessionStore for FileSessionStore {
     }
 
     async fn clear(&self) -> Result<(), CoreError> {
+        self.acquire_lock()?;
         match tokio::fs::remove_file(&self.path).await {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -367,5 +415,25 @@ mod tests {
         let restored = blob.to_session_data().unwrap();
         assert_eq!(restored.home_dc, data.home_dc);
         assert_eq!(restored.dc_options.len(), data.dc_options.len());
+    }
+
+    #[tokio::test]
+    async fn file_store_locks_session_exclusively() {
+        let path = std::env::temp_dir().join(format!(
+            "userbot-session-lock-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let store = FileSessionStore::new(&path);
+        let blob = SessionBlob::from_session_data(&SessionData::default()).unwrap();
+        store.save(&blob).await.unwrap();
+        assert!(store.load().await.unwrap().is_some());
+
+        let second = FileSessionStore::new(&path);
+        let error = second.load().await.unwrap_err();
+        assert!(matches!(error, CoreError::SessionLocked(_)));
+
+        store.clear().await.unwrap();
+        let _ = std::fs::remove_file(store.lock_path());
+        let _ = std::fs::remove_file(&path);
     }
 }

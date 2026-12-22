@@ -10,6 +10,7 @@ use grammers_client::SignInError;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use userbot_core::CoreError;
+use userbot_core::config::LogLevel;
 use userbot_core::domain::{
     ChatId, Entity, MessageId, OptionBytes, SendFileRequest, SendMessageRequest, TelegramError,
 };
@@ -50,6 +51,12 @@ enum Command {
         include_incoming: bool,
         #[arg(long)]
         self_ping: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        self_ping_count: u32,
+        #[arg(long, default_value_t = 3000)]
+        self_ping_interval_ms: u64,
+        #[arg(long, allow_hyphen_values = true)]
+        self_ping_chat: Option<i64>,
     },
     PollInspect {
         #[arg(allow_hyphen_values = true)]
@@ -369,7 +376,14 @@ async fn cmd_profile(cli: &Cli, user_id: i64) -> Result<()> {
     }))
 }
 
-async fn cmd_listen(cli: &Cli, include_incoming: bool, self_ping: Option<&str>) -> Result<()> {
+async fn cmd_listen(
+    cli: &Cli,
+    include_incoming: bool,
+    self_ping: Option<&str>,
+    self_ping_count: u32,
+    self_ping_interval_ms: u64,
+    self_ping_chat: Option<i64>,
+) -> Result<()> {
     let ctx = SessionContext::load(cli).await?;
     let gateway = ctx.connect().await?;
     ensure_authorized(&gateway).await?;
@@ -383,19 +397,23 @@ async fn cmd_listen(cli: &Cli, include_incoming: bool, self_ping: Option<&str>) 
             .map_err(telegram_to_anyhow)?
             .ok_or_else(|| anyhow!("identifiant du compte indisponible"))?;
         let text = text.to_owned();
+        let count = self_ping_count.max(1);
+        let interval = std::time::Duration::from_millis(self_ping_interval_ms);
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-            let entities = vec![Entity::new("MessageEntityBold", 0, utf16_len(&text) as i32)];
-            let request = SendMessageRequest {
-                chat_id: ChatId(self_id.0),
-                text,
-                entities,
-                reply_to: None,
-                link_preview: false,
-            };
-            match gateway.send_message(request).await {
-                Ok(sent) => eprintln!("self-ping message_id={}", sent.id.0),
-                Err(error) => eprintln!("self-ping échoué : {error}"),
+            for index in 1..=count {
+                tokio::time::sleep(interval).await;
+                let entities = vec![Entity::new("MessageEntityBold", 0, utf16_len(&text) as i32)];
+                let request = SendMessageRequest {
+                    chat_id: ChatId(self_ping_chat.unwrap_or(self_id.0)),
+                    text: format!("{text} #{index}"),
+                    entities,
+                    reply_to: None,
+                    link_preview: false,
+                };
+                match gateway.send_message(request).await {
+                    Ok(sent) => eprintln!("self-ping {index}/{count} message_id={}", sent.id.0),
+                    Err(error) => eprintln!("self-ping {index}/{count} échoué : {error}"),
+                }
             }
         });
     }
@@ -831,6 +849,11 @@ async fn cmd_flood(cli: &Cli, chat_id: i64, calls: u32, interval_ms: u64) -> Res
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let log_level = std::env::var("LOG_LEVEL")
+        .ok()
+        .and_then(|value| LogLevel::parse(&value))
+        .unwrap_or(LogLevel::Warn);
+    let _ = userbot_core::logging::init_stderr(log_level, "poc-mtproto");
     let cli = Cli::parse();
     match &cli.command {
         Command::ImportSession { check } => cmd_import_session(&cli, *check).await,
@@ -840,7 +863,20 @@ async fn main() -> Result<()> {
         Command::Listen {
             include_incoming,
             self_ping,
-        } => cmd_listen(&cli, *include_incoming, self_ping.as_deref()).await,
+            self_ping_count,
+            self_ping_interval_ms,
+            self_ping_chat,
+        } => {
+            cmd_listen(
+                &cli,
+                *include_incoming,
+                self_ping.as_deref(),
+                *self_ping_count,
+                *self_ping_interval_ms,
+                *self_ping_chat,
+            )
+            .await
+        }
         Command::PollInspect {
             chat_id,
             message_id,

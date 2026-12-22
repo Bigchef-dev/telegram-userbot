@@ -12,6 +12,8 @@ pub enum CoreError {
     InvalidSession(String),
     #[error("erreur du stockage de session : {0}")]
     SessionStore(String),
+    #[error("session déjà utilisée par un autre processus : {0}")]
+    SessionLocked(String),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error("erreur base de données : {0}")]

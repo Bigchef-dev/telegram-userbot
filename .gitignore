@@ -1,6 +1,7 @@
 /target
 **/*.rs.bk
 *.session.json
+*.session.json.lock
 scripts/poc/out/
 .env
 .env.*

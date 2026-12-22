@@ -39,13 +39,29 @@ Test sûr sans second client (envoie un message gras à soi-même via la même c
 $BIN --env-file $ENV listen --include-incoming --self-ping "Ping POC 😀"
 ```
 
-Puis, depuis le compte opérateur, répondre à une option d'un sondage avec
-`.rappel msg Test 😀 **gras**` (ou un message contenant des entités), dans un second
-terminal avec `$BIN --env-file $ENV listen`.
+Pour répéter ou cibler un groupe/canal :
 
-- **Attendu** : une ligne JSON par message sortant, `outgoing: true`, `raw_text` exact,
-  `entities` aux offsets/length UTF-16, `reply.poll_option_base64` présent et égal à
-  l'option répondue. Les messages entrants sont ignorés (sans `--include-incoming`).
+```bash
+$BIN --env-file $ENV listen --include-incoming \
+  --self-ping "Ping POC 😀" --self-ping-count 2 --self-ping-interval-ms 4000
+$BIN --env-file $ENV listen --include-incoming \
+  --self-ping "Ping canal" --self-ping-chat -1001234567890
+```
+
+Puis, depuis un autre compte (ou un autre client Telegram), répondre à une option d'un
+sondage avec `.rappel msg Test 😀 **gras**` dans un second terminal avec
+`$BIN --env-file $ENV listen`.
+
+> **Important** : une seule connexion par session à la fois. Telegram ne délivre les
+> updates qu'à une seule connexion par clé de session : lancer `me`, `dm`, `poll-votes`
+> ou un second `listen` avec le même `poc.session.json` pendant que `listen` tourne coupe
+> la réception du premier. Le verrou (`poc.session.json.lock`) fait échouer le second
+> processus avec `session déjà utilisée par un autre processus`. Pour envoyer un message
+> de test sans second client, utiliser `--self-ping` (même processus).
+
+- **Attendu** : une ligne JSON par message, `raw_text` exact, `entities` aux
+  offsets/length UTF-16, `reply.poll_option_base64` présent et égal à l'option répondue.
+  Sans `--include-incoming`, seuls les messages sortants sont affichés.
 
 ### 3. Sondage public : métadonnées et octets d'option
 

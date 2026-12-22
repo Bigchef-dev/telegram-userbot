@@ -84,7 +84,14 @@ cargo run -p poc-mtproto -- --env-file .env listen --include-incoming --self-pin
 
 Le `--self-ping` envoie un message à soi-même après connexion puis affiche l'update reçu :
 texte brut et entités UTF-16 (ex. `{"className":"MessageEntityBold","offset":0,"length":11}`).
-`Ctrl+C` pour arrêter.
+Options utiles : `--self-ping-count 2 --self-ping-interval-ms 4000` pour répéter, et
+`--self-ping-chat -100…` pour cibler un groupe/canal. `Ctrl+C` pour arrêter.
+
+> **Une seule connexion par session** : ne lance pas `me`, `dm` ou un second `listen`
+> pendant que `listen` tourne (même `poc.session.json`). Telegram ne délivre les updates
+> qu'à une seule connexion par session ; le verrou de session fait échouer le second
+> processus avec `session déjà utilisée par un autre processus`. Pour tester sans second
+> client, utilise `--self-ping` dans le processus `listen`.
 
 ### 6. Tester un sondage public de bout en bout
 

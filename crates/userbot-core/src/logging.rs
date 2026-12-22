@@ -128,6 +128,15 @@ impl LogWriter for StdoutWriter {
 }
 
 #[derive(Debug, Default)]
+pub struct StderrWriter;
+
+impl LogWriter for StderrWriter {
+    fn write_line(&self, line: &str) {
+        eprintln!("{line}");
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct SharedBufferWriter {
     buffer: Mutex<Vec<u8>>,
 }
@@ -239,6 +248,16 @@ pub fn init(config: &RuntimeConfig) -> Result<LoggingHandle, CoreError> {
         hub,
         level: config.log_level,
     })
+}
+
+/// Installe un subscriber global écrivant sur stderr (utile pour les binaires de debug).
+pub fn init_stderr(level: LogLevel, service: &str) -> Result<LoggingHandle, CoreError> {
+    let hub = Arc::new(LogHub::new(DEFAULT_LOG_BUFFER));
+    let layer = RedactingLayer::new(Arc::clone(&hub), service, false, Arc::new(StderrWriter));
+    let subscriber = Registry::default().with(level_filter(level)).with(layer);
+    tracing::subscriber::set_global_default(subscriber)
+        .map_err(|error| CoreError::Logging(error.to_string()))?;
+    Ok(LoggingHandle { hub, level })
 }
 
 fn level_filter(level: LogLevel) -> LevelFilter {

@@ -129,6 +129,38 @@
       "sourceLanguages": [
         "rust"
       ]
+    },
+    {
+      "name": "poc-mtproto: listen (self-ping)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": [
+          "build",
+          "--package=poc-mtproto",
+          "--bin=poc-mtproto"
+        ],
+        "filter": {
+          "name": "poc-mtproto",
+          "kind": "bin"
+        }
+      },
+      "args": [
+        "--env-file",
+        "${workspaceFolder}/.env",
+        "listen",
+        "--include-incoming",
+        "--self-ping",
+        "Ping POC 😀",
+        "--self-ping-count",
+        "2",
+        "--self-ping-interval-ms",
+        "4000"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": [
+        "rust"
+      ]
     }
   ]
 }

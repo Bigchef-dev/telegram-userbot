@@ -215,8 +215,19 @@ async fn run_update_loop(
                 let _ = tx.send(incoming);
             }
             Ok(_) => {}
-            Err(_) => {
-                tokio::time::sleep(Duration::from_millis(500)).await;
+            Err(error) => {
+                let flood_wait = match &error {
+                    InvocationError::Rpc(rpc) if rpc.is("FLOOD_WAIT") => {
+                        rpc.value.unwrap_or(1).max(1) as u64
+                    }
+                    _ => 0,
+                };
+                tracing::warn!(%error, "erreur du flux d'updates");
+                if flood_wait > 0 {
+                    tokio::time::sleep(Duration::from_secs(flood_wait)).await;
+                } else {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
             }
         }
     }
