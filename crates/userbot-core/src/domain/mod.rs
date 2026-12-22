@@ -1,0 +1,179 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Identifiant Telegram d'un utilisateur (positif).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct TelegramUserId(pub i64);
+
+/// Identifiant de chat au format Bot API / base (`-100...` pour un canal ou supergroupe).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChatId(pub i64);
+
+/// Identifiant de message dans un chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MessageId(pub i32);
+
+/// Octets bruts d'une option de sondage (base64 en base, ex. `MA==` pour `0`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OptionBytes(pub Vec<u8>);
+
+impl OptionBytes {
+    pub fn to_base64(&self) -> String {
+        base64::engine::general_purpose::STANDARD.encode(&self.0)
+    }
+
+    pub fn from_base64(value: &str) -> Result<Self, TelegramError> {
+        base64::engine::general_purpose::STANDARD
+            .decode(value.trim().as_bytes())
+            .map(Self)
+            .map_err(|err| TelegramError::InvalidInput(format!("option base64 invalide : {err}")))
+    }
+}
+
+/// Entité de formatage stockée au format compatible avec l'existant
+/// (`{ "className": "MessageEntityBold", "offset": 0, "length": 4 }`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Entity {
+    #[serde(rename = "className")]
+    pub class_name: String,
+    pub offset: i32,
+    pub length: i32,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl Entity {
+    pub fn new(class_name: impl Into<String>, offset: i32, length: i32) -> Self {
+        Self {
+            class_name: class_name.into(),
+            offset,
+            length,
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    pub fn with_extra(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.extra.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn string_field(&self, key: &str) -> Option<&str> {
+        self.extra.get(key).and_then(Value::as_str)
+    }
+
+    pub fn integer_field(&self, key: &str) -> Option<i64> {
+        match self.extra.get(key) {
+            Some(Value::Number(number)) => number.as_i64(),
+            Some(Value::String(text)) => text.parse::<i64>().ok(),
+            _ => None,
+        }
+    }
+}
+
+/// Référence vers le message répondu (et éventuellement l'option de sondage).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyRef {
+    pub message_id: Option<MessageId>,
+    pub poll_option: Option<OptionBytes>,
+}
+
+/// Message reçu du flux Telegram (sortant ou entrant).
+#[derive(Clone, Debug)]
+pub struct IncomingMessage {
+    pub chat_id: ChatId,
+    pub sender_id: TelegramUserId,
+    pub message_id: MessageId,
+    pub outgoing: bool,
+    pub raw_text: String,
+    pub entities: Vec<Entity>,
+    pub reply: Option<ReplyRef>,
+}
+
+/// Profil affichable d'un utilisateur Telegram.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Profile {
+    pub display_name: Option<String>,
+    pub username: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PollOptionSnapshot {
+    pub option: OptionBytes,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct PollSnapshot {
+    pub poll_id: i64,
+    pub question: String,
+    pub options: Vec<PollOptionSnapshot>,
+    pub public_voters: bool,
+    pub closed: bool,
+    pub multiple_choice: bool,
+    pub quiz: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PollVoters {
+    pub voters: HashMap<TelegramUserId, Profile>,
+    pub pages: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatAudienceMember {
+    pub user_id: TelegramUserId,
+    pub profile: Profile,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatAudience {
+    pub members: HashMap<TelegramUserId, ChatAudienceMember>,
+    pub complete: bool,
+    pub total: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SendMessageRequest {
+    pub chat_id: ChatId,
+    pub text: String,
+    pub entities: Vec<Entity>,
+    pub reply_to: Option<MessageId>,
+    pub link_preview: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SendFileRequest {
+    pub chat_id: ChatId,
+    pub path: PathBuf,
+    pub caption: Option<String>,
+    pub reply_to: Option<MessageId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SentMessage {
+    pub id: MessageId,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TelegramError {
+    #[error("client Telegram non connecté")]
+    Disconnected,
+    #[error("client Telegram non autorisé")]
+    NotAuthorized,
+    #[error("Telegram limite les requêtes : réessayez dans {seconds} s")]
+    FloodWait { seconds: u32 },
+    #[error("droits d'administrateur requis")]
+    AdminRequired,
+    #[error("groupe/canal privé ou inaccessible")]
+    ChannelPrivate,
+    #[error("le chat n'est pas un supergroupe ou un canal")]
+    UnsupportedChat,
+    #[error("entrée invalide : {0}")]
+    InvalidInput(String),
+    #[error("erreur Telegram : {0}")]
+    Unavailable(String),
+}

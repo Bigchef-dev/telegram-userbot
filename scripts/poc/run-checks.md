@@ -1,0 +1,175 @@
+# POC MTProto — procédure de vérification (Étape 0)
+
+> Ne jamais committer `poc.session.json`, `*.session.json` ni les secrets de `.env`.
+> Toutes les vérifications DB se font sur une **copie** d'une base fournie explicitement
+> (`DB=/chemin/telegram.db`).
+
+## Prérequis
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo build -p poc-mtproto
+ENV="${ENV:-$HOME/.telegram-user.env}"
+BIN=target/debug/poc-mtproto
+```
+
+Le binaire lit `API_ID`, `API_HASH` et éventuellement `SESSION_STRING` depuis le fichier
+`--env-file` ou l'environnement. `--session` choisit le fichier de session
+(`poc.session.json` par défaut, ignoré par git, permissions 0600).
+
+## Vérifications
+
+### 1. Import de session + autorisation + persistance
+
+```bash
+$BIN --env-file $ENV import-session --check
+$BIN --env-file $ENV me
+```
+
+- **Attendu** : `imported: true` ; `authorized: true` ; `self_id` non nul ; `me` fonctionne
+  après redémarrage du process ; aucun secret dans la sortie.
+- Un échec `authorized: false` indique que l'import du format `StringSession` doit être
+  ajusté (format natif / Telethon).
+
+### 2. Réception `NewMessage` sortant + texte brut + entités
+
+Test sûr sans second client (envoie un message gras à soi-même via la même connexion) :
+
+```bash
+$BIN --env-file $ENV listen --include-incoming --self-ping "Ping POC 😀"
+```
+
+Puis, depuis le compte opérateur, répondre à une option d'un sondage avec
+`.rappel msg Test 😀 **gras**` (ou un message contenant des entités), dans un second
+terminal avec `$BIN --env-file $ENV listen`.
+
+- **Attendu** : une ligne JSON par message sortant, `outgoing: true`, `raw_text` exact,
+  `entities` aux offsets/length UTF-16, `reply.poll_option_base64` présent et égal à
+  l'option répondue. Les messages entrants sont ignorés (sans `--include-incoming`).
+
+### 3. Sondage public : métadonnées et octets d'option
+
+Test complet auto-porteur (envoie un sondage public à soi-même dans les messages
+enregistrés, le relit, vote pour `o` puis récupère les votants) :
+
+```bash
+$BIN --env-file $ENV poll-self-test
+```
+
+Puis avec un sondage public existant :
+
+```bash
+$BIN --env-file $ENV poll-inspect <chat_id> <poll_message_id>
+```
+
+- **Attendu** : `public_voters: true`, `closed`, `multiple_choice`, `quiz`, `question`
+  corrects ; chaque `option_base64` correspond aux `optionBase64` existants de la base
+  (ex. `MA==` pour l'option `0`).
+
+### 4. `messages.GetPollVotes` (pagination 50 × 100)
+
+```bash
+$BIN --env-file $ENV poll-votes <chat_id> <poll_message_id> --option-base64 bw== --show-profiles
+$BIN --env-file $ENV poll-votes <chat_id> <poll_message_id> --all
+```
+
+- **Attendu** : `found: true`, `pages` cohérent avec le nombre de votants (max 50),
+  uniquement des `user_ids` de type User, union correcte en `--all`. `found: false`
+  signale un sondage anonyme, une permission manquante ou une pagination incomplète.
+
+### 5. `channels.GetParticipants` (audience, complétude, erreurs)
+
+```bash
+$BIN --env-file $ENV participants <chat_id> --show-profiles
+```
+
+- **Attendu** : `total`, `complete`, `count` ; `user_ids` excluent l'opérateur et les
+  bots/comptes supprimés ; tester aussi avec un compte non admin (attendu :
+  `droits d'administrateur requis` ou audience incomplète) et après avoir quitté le canal
+  (`groupe/canal privé ou inaccessible`).
+
+### 6. `sendMessage` : entités, `reply_to`, `link_preview`
+
+Créer un fichier d'entités au format stocké :
+
+```json
+[
+  {"className":"MessageEntityBold","offset":0,"length":4},
+  {"className":"MessageEntityTextUrl","offset":5,"length":5,"url":"https://example.org"},
+  {"className":"MessageEntityMentionName","offset":11,"length":5,"userId":"123456789"}
+]
+```
+
+```bash
+$BIN --env-file $ENV dm <chat_id> "Gras 😀 https://example.org cible" \
+  --entities-file entities.json --no-link-preview
+```
+
+- **Attendu** : rendu Telegram identique à la version NestJS, pas de décalage avec
+  l'emoji, `MentionName` accepté avec `userId` en chaîne. Tester une réponse en groupe
+  avec `--reply-to <message_id>` et comparer `link_preview` activé/désactivé.
+
+### 7. `sendFile` forcé en document (CSV)
+
+```bash
+$BIN --env-file $ENV export <chat_id>
+```
+
+- **Attendu** : fichier reçu comme **document** (pas converti en photo/preview), nom
+  `poc-export-<pid>.csv`, caption présente, contenu avec `;`, guillemets et retour ligne
+  intact.
+
+### 8. `buildMessageLink`
+
+```bash
+$BIN --env-file $ENV link <chat_id> <message_id>
+```
+
+- **Attendu** : `https://t.me/<username>/<id>` pour un canal public, et
+  `https://t.me/c/<channelId>/<id>` pour un canal privé — comparer au `messageLink`
+  stocké en base.
+
+### 9. Profils
+
+```bash
+$BIN --env-file $ENV profile <user_id>
+```
+
+- **Attendu** : `found: true` pour un votant/membre issu des vérifications 4 ou 5
+  (cache `PeerInfo` alimenté), `found: false` proprement sinon, `self_id` via `me`.
+
+### 10. `FloodWait`
+
+```bash
+$BIN --env-file $ENV flood <chat_id> --calls 50 --interval-ms 200
+```
+
+- **Attendu** : en cas de flood, `kind: "flood_wait"` et `seconds` exacts, sans sleep
+  interne (le retry policy est `NoRetries`). Si aucun flood n'est déclenché, augmenter le
+  nombre d'appels sur un canal de test peu sollicité.
+
+### 11. Legacy scheduling
+
+```bash
+cp "$DB" /tmp/poc-telegram.db
+sqlite3 /tmp/poc-telegram.db < scripts/poc/db-check.sql
+```
+
+- **Attendu** : `legacy_scheduled_rows = 0` (confirmé sur la base locale).
+
+### 12. Cross-compilation mobile (Android)
+
+```bash
+rustup target add aarch64-linux-android   # déjà installé si disponible
+cargo check -p userbot-core --target aarch64-linux-android
+```
+
+- **Attendu** : compilation sans OpenSSL ni C++ applicatif (seul SQLite bundled le sera
+  à l'Étape 1). Le build iOS (`aarch64-apple-ios`) est à exécuter sur macOS.
+
+## Critères go/no-go
+
+**Go** si les vérifications 1–10 + 11 + 12 passent (ou un écart mineur documenté et
+contournable). **No-go** si échec sur : octets `replyTo.pollOption` (3), pagination
+complète `GetPollVotes` (4), fidélité entités/UTF-16 (2/6), secondes `FloodWait` (10) ou
+cross-compilation mobile (12).

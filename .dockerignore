@@ -1,0 +1,8 @@
+.git
+.github
+target
+*.session.json
+*.log
+scripts/poc/out
+.env
+.env.*
