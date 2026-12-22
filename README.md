@@ -56,7 +56,12 @@ Configurations de lancement fournies dans [`.vscode/launch.json`](./.vscode/laun
 (débogueur CodeLLDB, extension recommandée dans `.vscode/extensions.json`) :
 
 - `userbot-cli: check config` : valide `.env` sans connexion réseau ;
+- `poc-mtproto: import-session` : importe `SESSION_STRING` dans `poc.session.json` (à faire
+  une fois avant les commandes Telegram) ;
 - `poc-mtproto: me`, `poc-mtproto: listen`, `poc-mtproto: poll-self-test`.
+
+Le lancement `userbot-cli: check config` force `DB_PATH=${workspaceFolder}/data/telegram.db`
+pour utiliser la base legacy locale malgré le `DATABASE_URL` Prisma relatif.
 
 Les tâches `cargo: build`, `cargo: test`, `cargo: clippy` et
 `cargo: run userbot-cli (check config)` sont dans [`.vscode/tasks.json`](./.vscode/tasks.json).
