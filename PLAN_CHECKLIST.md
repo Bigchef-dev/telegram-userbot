@@ -98,8 +98,7 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
       colonnes pour parité de schéma.
 - [ ] Reproduire à l’identique le JSON `config_payload.entities`, y compris
       `MessageEntityMentionName.userId` en chaîne.
-- [ ] Trancher le sort de `.group <chat_id>` : retirer parser/handlers/HELP ou garder un
-      stub.
+- [x] `.group <chat_id>` retiré du parser et du `HELP_TEXT` (décision opérateur).
 - [ ] Export CSV : chemin injecté `export_dir`, nom conservé, neutralisation des formules,
       purge configurable (`export_retention`, défaut 7 jours), alternative bytes pour le
       mobile.
@@ -145,9 +144,13 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 
 - [ ] DTO, newtypes (`TelegramUserId`, `ChatId`, `MessageId`, `OptionBytes`) et
       machines à états.
-- [ ] Parser de commandes et `HELP_TEXT` (sans `.group` si retiré).
-- [ ] `TextBuilder` + gestion UTF-16 des entités.
-- [ ] Handlers des commandes existantes, parité fonctionnelle avec `src/`.
+- [x] Parser de commandes et `HELP_TEXT` (sans `.group`, formulation réécrite).
+- [x] `TextBuilder` + gestion UTF-16 des entités, `truncate_reply` (limite 4000).
+- [x] Commande `.help` : handler, `CommandService` (dispatch + logs), simulation CLI
+      (`userbot-cli command ".help"`) et réponse Telegram (`poc-mtproto listen --reply-commands`).
+- [ ] Handlers des commandes existantes, parité fonctionnelle avec `src/`
+      (`.rappel`, `.sondage`, `.uncible` à implémenter ; le parser les reconnaît mais le
+      dispatcher répond encore « Commande inconnue. Utilisez .help »).
 - [ ] `PollAudienceService` : seul écrivain des subscriptions/deliveries d’audience,
       exclusion opérateur, workflows actifs, opt-out, suppression de données.
 - [ ] `ReminderService`, `PollCampaignService`, `PollSyncService`.

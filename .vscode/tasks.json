@@ -69,13 +69,33 @@
         "userbot-cli",
         "--",
         "--env-file",
-        ".env"
+        ".env",
+        "check-config"
       ],
       "options": {
         "cwd": "${workspaceFolder}",
         "env": {
           "DB_PATH": "${workspaceFolder}/data/telegram.db"
         }
+      },
+      "problemMatcher": [
+        "$rustc"
+      ]
+    },
+    {
+      "label": "cargo: simuler .help",
+      "type": "shell",
+      "command": "cargo",
+      "args": [
+        "run",
+        "-p",
+        "userbot-cli",
+        "--",
+        "command",
+        ".help"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
       },
       "problemMatcher": [
         "$rustc"

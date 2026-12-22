@@ -63,6 +63,29 @@ sondage avec `.rappel msg Test 😀 **gras**` dans un second terminal avec
   offsets/length UTF-16, `reply.poll_option_base64` présent et égal à l'option répondue.
   Sans `--include-incoming`, seuls les messages sortants sont affichés.
 
+### 2 bis. Commande `.help` (parser + dispatcher + réponse)
+
+Simulation locale (sans réseau) :
+
+```bash
+cargo run -p userbot-cli -- command ".help"
+cargo run -p userbot-cli -- command ".option 1 2"
+```
+
+Réponse réelle via Telegram (message sortant, même connexion) :
+
+```bash
+$BIN --env-file $ENV listen --include-incoming --reply-commands \
+  --self-ping ".help" --self-ping-chat <chat_id> --self-ping-interval-ms 2500
+```
+
+- **Attendu** : `.help` produit une réponse dans le même chat, en reply du message de
+  commande (`linkPreview: false`), contenant l'aide (sections Rappels / Sondages / Divers,
+  sans `.group`). `.option …` et les commandes reconnues mais non implémentées
+  (`.rappel`, `.sondage`, `.uncible`) répondent `Commande inconnue. Utilisez .help`.
+- Vérifier aussi que le message de réponse (qui ne commence pas par `.`) ne déclenche pas
+  de nouvelle commande.
+
 ### 3. Sondage public : métadonnées et octets d'option
 
 Test complet auto-porteur (envoie un sondage public à soi-même dans les messages

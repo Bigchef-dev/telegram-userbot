@@ -10,6 +10,7 @@ use grammers_client::SignInError;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use userbot_core::CoreError;
+use userbot_core::commands::{CommandContext, CommandService};
 use userbot_core::config::LogLevel;
 use userbot_core::domain::{
     ChatId, Entity, MessageId, OptionBytes, SendFileRequest, SendMessageRequest, TelegramError,
@@ -57,6 +58,9 @@ enum Command {
         self_ping_interval_ms: u64,
         #[arg(long, allow_hyphen_values = true)]
         self_ping_chat: Option<i64>,
+        /// Répond aux messages `.commande` sortants via le CommandService
+        #[arg(long)]
+        reply_commands: bool,
     },
     PollInspect {
         #[arg(allow_hyphen_values = true)]
@@ -383,12 +387,18 @@ async fn cmd_listen(
     self_ping_count: u32,
     self_ping_interval_ms: u64,
     self_ping_chat: Option<i64>,
+    reply_commands: bool,
 ) -> Result<()> {
     let ctx = SessionContext::load(cli).await?;
-    let gateway = ctx.connect().await?;
+    let gateway = Arc::new(ctx.connect().await?);
     ensure_authorized(&gateway).await?;
     let mut receiver = gateway.incoming();
-    emit(json!({"listening": true, "include_incoming": include_incoming}))?;
+    let command_service = CommandService::with_defaults();
+    emit(json!({
+        "listening": true,
+        "include_incoming": include_incoming,
+        "reply_commands": reply_commands,
+    }))?;
 
     if let Some(text) = self_ping {
         let self_id = gateway
@@ -399,18 +409,24 @@ async fn cmd_listen(
         let text = text.to_owned();
         let count = self_ping_count.max(1);
         let interval = std::time::Duration::from_millis(self_ping_interval_ms);
+        let send_gateway = Arc::clone(&gateway);
         tokio::spawn(async move {
             for index in 1..=count {
                 tokio::time::sleep(interval).await;
                 let entities = vec![Entity::new("MessageEntityBold", 0, utf16_len(&text) as i32)];
+                let message_text = if text.starts_with('.') {
+                    text.clone()
+                } else {
+                    format!("{text} #{index}")
+                };
                 let request = SendMessageRequest {
                     chat_id: ChatId(self_ping_chat.unwrap_or(self_id.0)),
-                    text: format!("{text} #{index}"),
+                    text: message_text,
                     entities,
                     reply_to: None,
                     link_preview: false,
                 };
-                match gateway.send_message(request).await {
+                match send_gateway.send_message(request).await {
                     Ok(sent) => eprintln!("self-ping {index}/{count} message_id={}", sent.id.0),
                     Err(error) => eprintln!("self-ping {index}/{count} échoué : {error}"),
                 }
@@ -445,6 +461,29 @@ async fn cmd_listen(
                             "entities": entities,
                             "reply": reply,
                         }))?;
+                        if reply_commands && message.outgoing {
+                            let text = message.raw_text.trim();
+                            if text.starts_with('.') {
+                                let context = CommandContext::from_message(&message);
+                                let reply = command_service.dispatch(text, &context).await;
+                                let request = SendMessageRequest {
+                                    chat_id: message.chat_id,
+                                    text: reply.text,
+                                    entities: reply.entities,
+                                    reply_to: Some(message.message_id),
+                                    link_preview: false,
+                                };
+                                match gateway.send_message(request).await {
+                                    Ok(sent) => eprintln!(
+                                        "commande traitée, réponse message_id={}",
+                                        sent.id.0
+                                    ),
+                                    Err(error) => {
+                                        eprintln!("réponse de commande échouée : {error}");
+                                    }
+                                }
+                            }
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                         emit(json!({"warning": "updates lagged", "skipped": skipped}))?;
@@ -866,6 +905,7 @@ async fn main() -> Result<()> {
             self_ping_count,
             self_ping_interval_ms,
             self_ping_chat,
+            reply_commands,
         } => {
             cmd_listen(
                 &cli,
@@ -874,6 +914,7 @@ async fn main() -> Result<()> {
                 *self_ping_count,
                 *self_ping_interval_ms,
                 *self_ping_chat,
+                *reply_commands,
             )
             .await
         }

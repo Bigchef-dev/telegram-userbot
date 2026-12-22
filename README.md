@@ -53,7 +53,7 @@ cargo build --workspace
 ### 2. Valider la configuration (sans réseau)
 
 ```bash
-DB_PATH=./data/telegram.db cargo run -p userbot-cli -- --env-file .env
+DB_PATH=./data/telegram.db cargo run -p userbot-cli -- --env-file .env check-config
 ```
 
 Sortie attendue : `configuration valide : api_id=…, db_path=…, log_level=…`. Les secrets
@@ -102,7 +102,33 @@ cargo run -p poc-mtproto -- --env-file .env poll-self-test
 Crée un sondage public dans les messages enregistrés, le relit, vote, puis récupère les
 votants (`voters.user_ids`).
 
-### 7. Autres commandes utiles
+### 7. Tester la commande `.help` sans Telegram
+
+```bash
+cargo run -p userbot-cli -- command ".help"
+cargo run -p userbot-cli -- command ".help" --json
+```
+
+La simulation exécute le même parser et le même dispatcher que le runtime (sans réseau).
+`.help` affiche l'aide ; `.option 1 2` ou `.rappel` (pas encore implémenté) répondent
+`Commande inconnue. Utilisez .help`.
+
+Pour répondre aux commandes depuis Telegram, lancer le listener avec `--reply-commands`
+et envoyer `.help` depuis ton client Telegram (message sortant) :
+
+```bash
+cargo run -p poc-mtproto -- --env-file .env listen --include-incoming --reply-commands
+```
+
+Le bot répond dans le même chat, en reply du message de commande, sans aperçu de lien.
+Pour un test autonome sans second client, cibler un canal de test :
+
+```bash
+cargo run -p poc-mtproto -- --env-file .env listen --include-incoming --reply-commands \
+  --self-ping ".help" --self-ping-chat -100… --self-ping-interval-ms 2500
+```
+
+### 8. Autres commandes utiles
 
 ```bash
 cargo run -p poc-mtproto -- --env-file .env link <chat_id> <message_id>
@@ -117,11 +143,12 @@ cargo run -p poc-mtproto -- --env-file .env --help
 La procédure complète (12 vérifications, critères go/no-go) est dans
 [`scripts/poc/run-checks.md`](./scripts/poc/run-checks.md).
 
-### 8. Dans VS Code
+### 9. Dans VS Code
 
 `Ctrl+Shift+D` puis choisir une configuration de [`.vscode/launch.json`](./.vscode/launch.json)
 (`poc-mtproto: import-session`, `poc-mtproto: me`, `poc-mtproto: listen`,
-`userbot-cli: check config`) et appuyer sur `F5`.
+`poc-mtproto: listen (reply to commands)`, `userbot-cli: check config`,
+`userbot-cli: simuler .help`) et appuyer sur `F5`.
 
 ## Commandes
 
@@ -136,8 +163,9 @@ Le POC MTProto se lance avec `target/debug/poc-mtproto --help`. Sa procédure de
 vérification est décrite dans
 [`scripts/poc/run-checks.md`](./scripts/poc/run-checks.md).
 
-Validation de la configuration d'environnement : `cargo run -p userbot-cli -- --env-file .env`
-(les secrets ne sont jamais affichés).
+Validation de la configuration d'environnement :
+`cargo run -p userbot-cli -- --env-file .env check-config` (les secrets ne sont jamais
+affichés). Simulation d'une commande : `cargo run -p userbot-cli -- command ".help"`.
 
 ## VS Code
 
@@ -151,6 +179,8 @@ Configurations de lancement fournies dans [`.vscode/launch.json`](./.vscode/laun
 
 Le lancement `userbot-cli: check config` force `DB_PATH=${workspaceFolder}/data/telegram.db`
 pour utiliser la base legacy locale malgré le `DATABASE_URL` Prisma relatif.
+`poc-mtproto: listen (reply to commands)` active `--reply-commands` pour répondre aux
+commandes `.help`, etc.
 
 Les tâches `cargo: build`, `cargo: test`, `cargo: clippy` et
 `cargo: run userbot-cli (check config)` sont dans [`.vscode/tasks.json`](./.vscode/tasks.json).

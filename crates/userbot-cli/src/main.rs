@@ -1,29 +1,48 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
+use clap::{Parser, Subcommand};
 use userbot_cli::load_env_with_file;
+use userbot_core::commands::{CommandContext, CommandService};
 use userbot_core::config::RuntimeConfig;
+use userbot_core::domain::{ChatId, MessageId, TelegramUserId};
 
-/// Point d'entrée minimal : valide la configuration d'environnement.
-///
-/// Les commandes `start`/`auth` seront ajoutées à l'Étape 3.
-fn main() -> Result<()> {
-    let mut env_file: Option<PathBuf> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--env-file" {
-            env_file = Some(PathBuf::from(
-                args.next()
-                    .context("--env-file attend un chemin de fichier")?,
-            ));
-        } else if arg == "--check-config" {
-            // Option acceptée pour compatibilité de script ; comportement par défaut.
-        } else {
-            anyhow::bail!("argument inconnu : {arg}");
-        }
+#[derive(Parser)]
+#[command(name = "userbot-cli", about = "CLI headless du userbot Telegram")]
+struct Cli {
+    /// Fichier .env optionnel (KEY=VALUE, sans expansion)
+    #[arg(long, global = true)]
+    env_file: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Valide la configuration d'environnement (sans réseau)
+    CheckConfig,
+    /// Simule une commande utilisateur (ex. ".help") sans Telegram
+    Command {
+        /// Texte de la commande, point initial compris
+        text: String,
+        /// Affiche la réponse complète en JSON (texte + entités)
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match &cli.command {
+        Command::CheckConfig => check_config(cli.env_file.as_deref()),
+        Command::Command { text, json } => simulate_command(text, *json).await,
     }
+}
 
-    let env = load_env_with_file(env_file.as_deref())?;
+fn check_config(env_file: Option<&Path>) -> Result<()> {
+    let env = load_env_with_file(env_file)?;
     let base = userbot_cli::base_dir()?;
     let config = RuntimeConfig::from_map(&env, &base)?;
     println!(
@@ -35,5 +54,23 @@ fn main() -> Result<()> {
         config.autoconnect,
         config.service_name
     );
+    Ok(())
+}
+
+async fn simulate_command(text: &str, json: bool) -> Result<()> {
+    let service = CommandService::with_defaults();
+    let context = CommandContext {
+        user_id: TelegramUserId(0),
+        chat_id: ChatId(0),
+        message_id: MessageId(0),
+        reply: None,
+        entities: Vec::new(),
+    };
+    let reply = service.dispatch(text, &context).await;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&reply)?);
+    } else {
+        println!("{}", reply.text);
+    }
     Ok(())
 }

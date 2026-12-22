@@ -18,7 +18,8 @@
       },
       "args": [
         "--env-file",
-        "${workspaceFolder}/.env"
+        "${workspaceFolder}/.env",
+        "check-config"
       ],
       "cwd": "${workspaceFolder}",
       "sourceLanguages": [
@@ -156,6 +157,57 @@
         "2",
         "--self-ping-interval-ms",
         "4000"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": [
+        "rust"
+      ]
+    },
+    {
+      "name": "poc-mtproto: listen (reply to commands)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": [
+          "build",
+          "--package=poc-mtproto",
+          "--bin=poc-mtproto"
+        ],
+        "filter": {
+          "name": "poc-mtproto",
+          "kind": "bin"
+        }
+      },
+      "args": [
+        "--env-file",
+        "${workspaceFolder}/.env",
+        "listen",
+        "--include-incoming",
+        "--reply-commands"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": [
+        "rust"
+      ]
+    },
+    {
+      "name": "userbot-cli: simuler .help",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": [
+          "build",
+          "--package=userbot-cli",
+          "--bin=userbot-cli"
+        ],
+        "filter": {
+          "name": "userbot-cli",
+          "kind": "bin"
+        }
+      },
+      "args": [
+        "command",
+        ".help"
       ],
       "cwd": "${workspaceFolder}",
       "sourceLanguages": [
