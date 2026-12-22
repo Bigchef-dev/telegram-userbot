@@ -148,9 +148,14 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 - [x] `TextBuilder` + gestion UTF-16 des entités, `truncate_reply` (limite 4000).
 - [x] Commande `.help` : handler, `CommandService` (dispatch + logs), simulation CLI
       (`userbot-cli command ".help"`) et réponse Telegram (`poc-mtproto listen --reply-commands`).
-- [ ] Handlers des commandes existantes, parité fonctionnelle avec `src/`
-      (`.rappel`, `.sondage`, `.uncible` à implémenter ; le parser les reconnaît mais le
-      dispatcher répond encore « Commande inconnue. Utilisez .help »).
+- [x] `.uncible` : désinscription depuis une réponse à une option (annulation des envois
+      actifs, `OPT_OUT`, pointeur `current_reminder_ref` effacé si concerné).
+- [x] Socle services : `PollAudienceService` (`mark_opt_out`, `cancel_active`) et
+      `ReminderService` (`resolve_from_reply`, `remove_from_reply`), statuts métier
+      (`domain::status`).
+- [ ] `.rappel` (sélection depuis réponse, list/select/users/status/forget/delete/msg/send/
+      planifier/set) — prochain bloc.
+- [ ] `.sondage` (sélection, campagnes, envoi/reprise, statut, export CSV) — bloc suivant.
 - [ ] `PollAudienceService` : seul écrivain des subscriptions/deliveries d’audience,
       exclusion opérateur, workflows actifs, opt-out, suppression de données.
 - [ ] `ReminderService`, `PollCampaignService`, `PollSyncService`.

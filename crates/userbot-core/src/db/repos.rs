@@ -535,6 +535,59 @@ pub async fn list_due_execution_tasks(
     rows.iter().map(ExecutionTaskRow::from_row).collect()
 }
 
+// ---------------------------------------------------------------------------
+// annulation d'envois actifs
+// ---------------------------------------------------------------------------
+
+pub async fn list_active_deliveries_for_subscription(
+    pool: &SqlitePool,
+    subscription_id: &str,
+) -> Result<Vec<DeliveryRow>, CoreError> {
+    let rows = sqlx::query(
+        "SELECT * FROM deliveries WHERE subscription_id = ? AND status IN ('PENDING', 'SCHEDULED', 'SENDING') ORDER BY created_at, id",
+    )
+    .bind(subscription_id)
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(DeliveryRow::from_row).collect()
+}
+
+/// Passe les envois listés en `status` et annule leurs tâches d'exécution.
+///
+/// Retourne le nombre d'envois effectivement passés dans ce statut (ceux encore actifs).
+pub async fn cancel_deliveries_and_tasks(
+    pool: &SqlitePool,
+    delivery_ids: &[String],
+    status: &str,
+    now: TimestampMillis,
+) -> Result<u64, CoreError> {
+    if delivery_ids.is_empty() {
+        return Ok(0);
+    }
+    let mut transaction = pool.begin().await?;
+    let mut cancelled = 0_u64;
+    for id in delivery_ids {
+        let result = sqlx::query(
+            "UPDATE deliveries SET status = ?, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'SCHEDULED', 'SENDING')",
+        )
+        .bind(status)
+        .bind(now.0)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
+        cancelled += result.rows_affected();
+        sqlx::query(
+            "UPDATE execution_tasks SET status = 'CANCELLED', updated_at = ? WHERE delivery_id = ?",
+        )
+        .bind(now.0)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    transaction.commit().await?;
+    Ok(cancelled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,7 +7,7 @@ pub mod reply;
 pub mod service;
 
 pub use handler::{CommandContext, CommandHandler};
-pub use handlers::{HELP_TEXT, HelpCommandHandler};
+pub use handlers::{HELP_TEXT, HelpCommandHandler, UNCIBLE_USAGE, UncibleCommandHandler};
 pub use parser::{CommandName, ParsedCommand, parse};
 pub use reply::{
     CommandFile, CommandReply, REPLY_TEXT_LIMIT, TELEGRAM_TEXT_LIMIT, TextBuilder, truncate_reply,

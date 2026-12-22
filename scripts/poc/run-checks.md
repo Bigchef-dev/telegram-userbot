@@ -85,6 +85,11 @@ $BIN --env-file $ENV listen --include-incoming --reply-commands \
   (`.rappel`, `.sondage`, `.uncible`) répondent `Commande inconnue. Utilisez .help`.
 - Vérifier aussi que le message de réponse (qui ne commence pas par `.`) ne déclenche pas
   de nouvelle commande.
+- `.uncible` sans réponse à une option répond `Usage: répondez au message de l’option avec
+  .uncible` (même test avec `--self-ping ".uncible"`). Le cas complet (réponse à une option
+  avec un rappel sélectionné) annule les envois actifs et passe l'abonnement en `OPT_OUT` ;
+  il se vérifie après implémentation de `.rappel` ou sur une base copiée contenant un
+  déclencheur `POLL_OPTION`.
 
 ### 3. Sondage public : métadonnées et octets d'option
 

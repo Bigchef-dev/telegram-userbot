@@ -7,7 +7,11 @@ pub mod domain;
 pub mod error;
 pub mod logging;
 pub mod secret;
+pub mod services;
 pub mod telegram;
 pub mod time;
+
+#[cfg(test)]
+mod test_support;
 
 pub use error::CoreError;

@@ -111,10 +111,16 @@ cargo run -p userbot-cli -- command ".help" --json
 
 La simulation exécute le même parser et le même dispatcher que le runtime (sans réseau).
 `.help` affiche l'aide ; `.option 1 2` ou `.rappel` (pas encore implémenté) répondent
+`Commande inconnue. Utilisez .help`. Les commandes à état (`.uncible`, …) nécessitent la
+base et Telegram : utilise le listener ci-dessous.
+
+Commandes implémentées en Rust : `.help` et `.uncible` (désinscription du rappel d’une
+option, en réponse à l’option). Les autres commandes du `HELP_TEXT` répondent encore
 `Commande inconnue. Utilisez .help`.
 
 Pour répondre aux commandes depuis Telegram, lancer le listener avec `--reply-commands`
-et envoyer `.help` depuis ton client Telegram (message sortant) :
+et envoyer `.help` (ou `.uncible` en réponse à une option) depuis ton client Telegram
+(message sortant) :
 
 ```bash
 cargo run -p poc-mtproto -- --env-file .env listen --include-incoming --reply-commands

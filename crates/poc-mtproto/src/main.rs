@@ -10,11 +10,14 @@ use grammers_client::SignInError;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use userbot_core::CoreError;
-use userbot_core::commands::{CommandContext, CommandService};
-use userbot_core::config::LogLevel;
+use userbot_core::commands::{
+    CommandContext, CommandService, HelpCommandHandler, UncibleCommandHandler,
+};
+use userbot_core::config::{LogLevel, RuntimeConfig};
 use userbot_core::domain::{
     ChatId, Entity, MessageId, OptionBytes, SendFileRequest, SendMessageRequest, TelegramError,
 };
+use userbot_core::services::ReminderService;
 use userbot_core::telegram::utf16::utf16_len;
 use userbot_core::telegram::{
     FileSessionStore, GrammersGateway, PersistentSession, SessionBlob, SessionStore,
@@ -149,6 +152,10 @@ impl EnvMap {
             }
         }
         Ok(Self { values })
+    }
+
+    fn values_clone(&self) -> HashMap<String, String> {
+        self.values.clone()
     }
 
     fn get(&self, key: &str) -> Option<&str> {
@@ -380,6 +387,33 @@ async fn cmd_profile(cli: &Cli, user_id: i64) -> Result<()> {
     }))
 }
 
+/// Construit le service de commandes avec les handlers disponibles pour le POC.
+///
+/// Le POC ne publie pas de configuration : il dérive `RuntimeConfig` de l'environnement
+/// du fichier `--env-file`, ouvre la base indiquée et y applique les migrations.
+async fn build_command_service(
+    env: &EnvMap,
+    gateway: Arc<dyn TelegramGateway>,
+) -> Result<CommandService> {
+    let base = std::env::current_dir()?;
+    let mut values = env.values_clone();
+    // La session est gérée par le POC lui-même (fichier `--session`).
+    values.insert("TELEGRAM_AUTOCONNECT".to_owned(), "false".to_owned());
+    let config = RuntimeConfig::from_map(&values, &base)
+        .map_err(|error| core_to_anyhow(CoreError::from(error)))?;
+    let pool = userbot_core::db::connect(&config.db_path)
+        .await
+        .map_err(core_to_anyhow)?;
+    userbot_core::db::run_migrations(&pool)
+        .await
+        .map_err(core_to_anyhow)?;
+    let reminders = Arc::new(ReminderService::new(pool, gateway));
+    Ok(CommandService::new(vec![
+        Arc::new(HelpCommandHandler),
+        Arc::new(UncibleCommandHandler::new(reminders)),
+    ]))
+}
+
 async fn cmd_listen(
     cli: &Cli,
     include_incoming: bool,
@@ -393,7 +427,12 @@ async fn cmd_listen(
     let gateway = Arc::new(ctx.connect().await?);
     ensure_authorized(&gateway).await?;
     let mut receiver = gateway.incoming();
-    let command_service = CommandService::with_defaults();
+    let command_service = if reply_commands {
+        let gateway_dyn: Arc<dyn TelegramGateway> = gateway.clone();
+        Some(build_command_service(&ctx.env, gateway_dyn).await?)
+    } else {
+        None
+    };
     emit(json!({
         "listening": true,
         "include_incoming": include_incoming,
@@ -461,7 +500,9 @@ async fn cmd_listen(
                             "entities": entities,
                             "reply": reply,
                         }))?;
-                        if reply_commands && message.outgoing {
+                        if let Some(command_service) = command_service.as_ref()
+                            && message.outgoing
+                        {
                             let text = message.raw_text.trim();
                             if text.starts_with('.') {
                                 let context = CommandContext::from_message(&message);
