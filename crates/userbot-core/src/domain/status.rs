@@ -1,5 +1,8 @@
 //! Statuts métier stockés en base (chaînes, comme dans le schéma Prisma).
 
+use crate::db::models::DeliveryRow;
+use crate::time::TimestampMillis;
+
 /// Statuts d'un envoi (`deliveries.status`).
 pub mod delivery {
     pub const PENDING: &str = "PENDING";
@@ -51,6 +54,46 @@ pub mod trigger_type {
 /// Types d'action de `workflow_steps.action_type`.
 pub mod action_type {
     pub const SEND_MESSAGE: &str = "SEND_MESSAGE";
+}
+
+/// Nombre maximal de tentatives d'envoi avant de passer un envoi en `FAILED`.
+pub const MAX_SEND_ATTEMPTS: i32 = 3;
+
+/// Délai avant une nouvelle tentative : `min(15 s × 2^(tentative-1), 15 min)`.
+pub fn retry_delay_ms(attempt: i32) -> i64 {
+    15_000_i64
+        .saturating_mul(1_i64 << (attempt.max(1) - 1).min(16))
+        .min(15 * 60 * 1_000)
+}
+
+/// Libellé affichable d'un statut d'envoi (`EN_ATTENTE` si inconnu).
+pub fn delivery_status_label(status: &str) -> &'static str {
+    match status {
+        delivery::DONE => "DONE",
+        delivery::SCHEDULED => "SCHEDULED",
+        delivery::FAILED => "FAILED",
+        delivery::CANCELLED => "ANNULÉ",
+        delivery::UNSUBSCRIBED => "UNSUBSCRIBED",
+        delivery::DONE_UNSUBSCRIBED => "DONE_UNSUBSCRIBED",
+        delivery::PENDING | delivery::SENDING => "EN_COURS",
+        _ => "EN_ATTENTE",
+    }
+}
+
+/// Date affichée pour un envoi : `sent_at` si `DONE`, `scheduled_for` si `SCHEDULED`,
+/// sinon la dernière mise à jour (ou la création).
+pub fn delivery_display_timestamp(delivery: &DeliveryRow) -> TimestampMillis {
+    if delivery.status == delivery::DONE
+        && let Some(sent_at) = delivery.sent_at
+    {
+        return sent_at;
+    }
+    if delivery.status == delivery::SCHEDULED
+        && let Some(scheduled_for) = delivery.scheduled_for
+    {
+        return scheduled_for;
+    }
+    delivery.updated_at
 }
 
 /// Statut d'une option de sondage (`triggers.status`), avec ses alias de saisie.

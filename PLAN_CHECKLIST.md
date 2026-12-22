@@ -86,14 +86,13 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 
 ### Reproduire ou corriger les comportements existants
 
-- [ ] `.rappel send` → `EN_COURS`, `.rappel planifier` → `SCHEDULED`
+- [x] `.rappel send` → `EN_COURS`, `.rappel planifier` → `SCHEDULED`
       (sans rétrograder `FERME`).
-- [ ] `.rappel set EN_COURS` : extraire une routine d’envoi avec retry/backoff/FloodWait
-      sans créer de `Delivery`, ou choisir l’enqueue explicite.
-- [ ] `ExecutionService` : action non supportée ou payload incomplet → `FAILED` +
-      `lastError`, pas `DONE`.
-- [ ] `PollCampaignService.delete` : `deleteWorkflowData` nettoie `current_reminder_ref`
-      et `current_poll_ref`, puis supprimer l’appel redondant.
+- [x] `.rappel set EN_COURS` : routine d’envoi partagée `send_with_retry`
+      (retry/backoff/FloodWait) sans créer de `Delivery`.
+- [x] `ExecutionService` : action non supportée ou payload incomplet → `FAILED` +
+      `lastError` (`unsupported_action` / `incomplete_payload`), pas `DONE`.
+- [x] `deleteWorkflowData` nettoie `current_reminder_ref` et `current_poll_ref`.
 - [ ] Retirer définitivement le legacy scheduling natif du code Rust ; conserver les
       colonnes pour parité de schéma.
 - [ ] Reproduire à l’identique le JSON `config_payload.entities`, y compris
@@ -153,15 +152,20 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 - [x] Socle services : `PollAudienceService` (`mark_opt_out`, `cancel_active`) et
       `ReminderService` (`resolve_from_reply`, `remove_from_reply`), statuts métier
       (`domain::status`).
-- [ ] `.rappel` (sélection depuis réponse, list/select/users/status/forget/delete/msg/send/
-      planifier/set) — prochain bloc.
-- [ ] `.sondage` (sélection, campagnes, envoi/reprise, statut, export CSV) — bloc suivant.
-- [ ] `PollAudienceService` : seul écrivain des subscriptions/deliveries d’audience,
-      exclusion opérateur, workflows actifs, opt-out, suppression de données.
-- [ ] `ReminderService`, `PollCampaignService`, `PollSyncService`.
-- [ ] `ExecutionService` : claim atomique, transitions conditionnelles,
+- [x] `.rappel` : sélection depuis réponse, `list`, `select`, `users`, `status`, `forget`,
+      `delete`, `msg` (entités découpées), `send`, `planifier`, `set`.
+- [ ] `.sondage` (sélection, campagnes, envoi/reprise, statut, export CSV) — prochain bloc.
+- [x] `PollAudienceService` : seul écrivain des subscriptions/deliveries d’audience,
+      exclusion opérateur, `ensure_subscriber`, `active_recipients`,
+      `cancel_workflow_active`, opt-out, `delete_workflow_data`.
+- [ ] `PollCampaignService`, `PollSyncService`.
+- [x] `ReminderService` (payload `WorkflowPayload`, vues `status`/`users`, envoi/plan).
+- [x] `ExecutionService` : claim atomique, transitions conditionnelles,
       `MAX_SEND_ATTEMPTS = 3`, backoff exponentiel plafonné, FloodWait sans consommer
-      de tentative, `STALE_PROCESSING_MS = 5 min`.
+      de tentative, `STALE_PROCESSING_MS = 5 min`, reprise `send_with_retry`.
+- [ ] Suppression des messages programmés Telegram et réconciliation des envois
+      `SCHEDULED` : non portés (le scheduling natif est abandonné, les envois planifiés
+      sont des tâches `PENDING` exécutées par l’ordonnanceur).
 - [ ] Schedulers avec garde de non-réentrance et `CancellationToken` pour tous les sleeps.
 - [ ] Export CSV : contenu et format identiques, sortie fichier/bytes.
 - [ ] Tests unitaires avec `FakeTelegramGateway` couvrant les cas limites.

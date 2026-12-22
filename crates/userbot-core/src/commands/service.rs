@@ -117,6 +117,7 @@ mod tests {
             message_id: MessageId(7),
             reply: None,
             entities: Vec::new(),
+            raw_text: String::new(),
         }
     }
 

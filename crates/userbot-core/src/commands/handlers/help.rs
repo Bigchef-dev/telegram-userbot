@@ -92,6 +92,7 @@ mod tests {
             message_id: MessageId(3),
             reply: None,
             entities: Vec::new(),
+            raw_text: String::new(),
         };
         let reply = handler.execute(&command, &context).await.unwrap();
         assert_eq!(reply.text, HELP_TEXT);

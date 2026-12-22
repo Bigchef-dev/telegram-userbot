@@ -68,6 +68,7 @@ mod tests {
             message_id: MessageId(200),
             reply,
             entities: Vec::new(),
+            raw_text: String::new(),
         }
     }
 

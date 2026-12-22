@@ -588,6 +588,516 @@ pub async fn cancel_deliveries_and_tasks(
     Ok(cancelled)
 }
 
+// ---------------------------------------------------------------------------
+// Pointeurs et abonnements (`.rappel`, services)
+// ---------------------------------------------------------------------------
+
+/// Crée l'utilisateur s'il n'existe pas et met à jour les champs fournis (non nuls).
+pub async fn upsert_user(
+    pool: &SqlitePool,
+    id_telegram: i64,
+    username: Option<&str>,
+    display_name: Option<&str>,
+    current_reminder_ref: Option<&str>,
+    now: TimestampMillis,
+) -> Result<(), CoreError> {
+    sqlx::query(
+        "INSERT INTO users (id_telegram, username, display_name, current_reminder_ref, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(id_telegram) DO UPDATE SET \
+           username = COALESCE(excluded.username, users.username), \
+           display_name = COALESCE(excluded.display_name, users.display_name), \
+           current_reminder_ref = COALESCE(excluded.current_reminder_ref, users.current_reminder_ref), \
+           updated_at = excluded.updated_at",
+    )
+    .bind(id_telegram)
+    .bind(username)
+    .bind(display_name)
+    .bind(current_reminder_ref)
+    .bind(now.0)
+    .bind(now.0)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_users(pool: &SqlitePool, limit: i64) -> Result<Vec<UserRow>, CoreError> {
+    let rows = sqlx::query("SELECT * FROM users ORDER BY id_telegram ASC LIMIT ?")
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
+    rows.iter().map(UserRow::from_row).collect()
+}
+
+pub async fn list_subscriptions_by_workflow(
+    pool: &SqlitePool,
+    workflow_id: &str,
+) -> Result<Vec<SubscriptionRow>, CoreError> {
+    let rows =
+        sqlx::query("SELECT * FROM subscriptions WHERE workflow_id = ? ORDER BY created_at, id")
+            .bind(workflow_id)
+            .fetch_all(pool)
+            .await?;
+    rows.iter().map(SubscriptionRow::from_row).collect()
+}
+
+pub async fn list_subscriptions_by_user(
+    pool: &SqlitePool,
+    user_id: i64,
+) -> Result<Vec<SubscriptionRow>, CoreError> {
+    let rows = sqlx::query("SELECT * FROM subscriptions WHERE user_id = ? ORDER BY created_at, id")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+    rows.iter().map(SubscriptionRow::from_row).collect()
+}
+
+pub async fn update_trigger_is_active(
+    pool: &SqlitePool,
+    id: &str,
+    is_active: bool,
+) -> Result<(), CoreError> {
+    sqlx::query("UPDATE triggers SET is_active = ? WHERE id = ?")
+        .bind(is_active)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn update_workflow_step_payload(
+    pool: &SqlitePool,
+    id: &str,
+    config_payload: &str,
+) -> Result<(), CoreError> {
+    sqlx::query("UPDATE workflow_steps SET config_payload = ? WHERE id = ?")
+        .bind(config_payload)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Déclencheurs actifs d'un type, triés par nom de workflow croissant.
+pub async fn list_active_triggers_with_workflow(
+    pool: &SqlitePool,
+    trigger_type: &str,
+) -> Result<Vec<(TriggerRow, WorkflowRow)>, CoreError> {
+    let rows = sqlx::query("SELECT * FROM triggers WHERE trigger_type = ? AND is_active = 1")
+        .bind(trigger_type)
+        .fetch_all(pool)
+        .await?;
+    let mut result = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let trigger = TriggerRow::from_row(row)?;
+        let Some(workflow) = get_workflow(pool, &trigger.workflow_id).await? else {
+            continue;
+        };
+        result.push((trigger, workflow));
+    }
+    result.sort_by(|left, right| {
+        left.1
+            .nom
+            .cmp(&right.1.nom)
+            .then_with(|| left.0.id.cmp(&right.0.id))
+    });
+    Ok(result)
+}
+
+/// Dernier envoi d'un déclencheur par date de création, parmi `statuses`.
+pub async fn latest_delivery_by_created(
+    pool: &SqlitePool,
+    trigger_id: &str,
+    statuses: &[&str],
+) -> Result<Option<DeliveryRow>, CoreError> {
+    latest_delivery(
+        pool,
+        "SELECT * FROM deliveries WHERE trigger_id = ? ORDER BY created_at DESC, id DESC",
+        trigger_id,
+        statuses,
+    )
+    .await
+}
+
+/// Dernier envoi d'un déclencheur par date de mise à jour, parmi `statuses`.
+pub async fn latest_delivery_by_updated(
+    pool: &SqlitePool,
+    trigger_id: &str,
+    statuses: &[&str],
+) -> Result<Option<DeliveryRow>, CoreError> {
+    latest_delivery(
+        pool,
+        "SELECT * FROM deliveries WHERE trigger_id = ? ORDER BY updated_at DESC, id DESC",
+        trigger_id,
+        statuses,
+    )
+    .await
+}
+
+/// Premier envoi (selon le tri de `sql`) dont le statut figure dans `statuses`.
+async fn latest_delivery(
+    pool: &SqlitePool,
+    sql: &'static str,
+    trigger_id: &str,
+    statuses: &[&str],
+) -> Result<Option<DeliveryRow>, CoreError> {
+    let rows = sqlx::query(sql).bind(trigger_id).fetch_all(pool).await?;
+    for row in &rows {
+        let delivery = DeliveryRow::from_row(row)?;
+        if statuses.contains(&delivery.status.as_str()) {
+            return Ok(Some(delivery));
+        }
+    }
+    Ok(None)
+}
+
+/// Dernier envoi d'un abonnement (toutes statuts), par date de création.
+pub async fn latest_delivery_for_subscription(
+    pool: &SqlitePool,
+    subscription_id: &str,
+) -> Result<Option<DeliveryRow>, CoreError> {
+    let row = sqlx::query(
+        "SELECT * FROM deliveries WHERE subscription_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(subscription_id)
+    .fetch_optional(pool)
+    .await?;
+    row.as_ref().map(DeliveryRow::from_row).transpose()
+}
+
+/// Abonnements ayant déjà reçu au moins un envoi pour un déclencheur.
+pub async fn list_delivered_subscription_ids(
+    pool: &SqlitePool,
+    trigger_id: &str,
+) -> Result<Vec<String>, CoreError> {
+    let rows = sqlx::query(
+        "SELECT DISTINCT subscription_id FROM deliveries WHERE trigger_id = ? ORDER BY subscription_id",
+    )
+    .bind(trigger_id)
+    .fetch_all(pool)
+    .await?;
+    let mut ids = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let id: String = sqlx::Row::try_get(row, "subscription_id")?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+/// Crée un workflow de rappel avec son déclencheur et son étape d'envoi.
+pub async fn create_reminder_workflow(
+    pool: &SqlitePool,
+    workflow_id: &str,
+    nom: &str,
+    trigger_id: &str,
+    ext_ref: &str,
+    step: &WorkflowStepRow,
+) -> Result<(), CoreError> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("INSERT INTO workflows (id, nom, is_active) VALUES (?, ?, 1)")
+        .bind(workflow_id)
+        .bind(nom)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query(
+        "INSERT INTO triggers (id, workflow_id, trigger_type, ext_ref, is_active, status) VALUES (?, ?, ?, ?, 1, ?)",
+    )
+    .bind(trigger_id)
+    .bind(workflow_id)
+    .bind(crate::domain::status::trigger_type::POLL_OPTION)
+    .bind(ext_ref)
+    .bind(crate::domain::status::OptionStatus::EnAttente.as_str())
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query(
+        "INSERT INTO workflow_steps (id, workflow_id, step_order, action_type, config_payload) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&step.id)
+    .bind(workflow_id)
+    .bind(step.step_order)
+    .bind(&step.action_type)
+    .bind(&step.config_payload)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Enregistre un ensemble d'envois + tâches, la charge utile de l'étape et, pour un envoi
+/// immédiat, l'horodatage anti-spam de l'utilisateur dans une même transaction.
+pub async fn stage_deliveries(
+    pool: &SqlitePool,
+    pairs: &[(DeliveryRow, ExecutionTaskRow)],
+    step: Option<(&str, &str)>,
+    immediate_send: Option<(i64, TimestampMillis)>,
+    now: TimestampMillis,
+) -> Result<(), CoreError> {
+    let mut transaction = pool.begin().await?;
+    for (delivery, task) in pairs {
+        sqlx::query(
+            "INSERT INTO deliveries (id, user_id, trigger_id, subscription_id, step_id, mode, status, chat_id, run_id, external_message_id, scheduled_for, sent_at, attempts, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&delivery.id)
+        .bind(delivery.user_id)
+        .bind(&delivery.trigger_id)
+        .bind(&delivery.subscription_id)
+        .bind(&delivery.step_id)
+        .bind(&delivery.mode)
+        .bind(&delivery.status)
+        .bind(delivery.chat_id.as_deref())
+        .bind(delivery.run_id.as_deref())
+        .bind(delivery.external_message_id.as_deref())
+        .bind(delivery.scheduled_for.map(TimestampMillis::as_i64))
+        .bind(delivery.sent_at.map(TimestampMillis::as_i64))
+        .bind(delivery.attempts)
+        .bind(delivery.last_error.as_deref())
+        .bind(delivery.created_at.0)
+        .bind(delivery.updated_at.0)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            "INSERT INTO execution_tasks (id, subscription_id, step_id, run_at, status, attempts, external_id, delivery_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&task.id)
+        .bind(&task.subscription_id)
+        .bind(&task.step_id)
+        .bind(task.run_at.0)
+        .bind(&task.status)
+        .bind(task.attempts)
+        .bind(task.external_id.as_deref())
+        .bind(task.delivery_id.as_deref())
+        .bind(task.created_at.0)
+        .bind(task.updated_at.0)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    if let Some((step_id, payload)) = step {
+        sqlx::query("UPDATE workflow_steps SET config_payload = ? WHERE id = ?")
+            .bind(payload)
+            .bind(step_id)
+            .execute(&mut *transaction)
+            .await?;
+    }
+    if let Some((user_id, at)) = immediate_send {
+        sqlx::query(
+            "UPDATE users SET last_immediate_send_at = ?, updated_at = ? WHERE id_telegram = ?",
+        )
+        .bind(at.0)
+        .bind(now.0)
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Efface les pointeurs `current_reminder_ref` et `current_poll_ref` égaux à `ext_ref`.
+pub async fn clear_pointers_for_ref(
+    pool: &SqlitePool,
+    ext_ref: &str,
+    now: TimestampMillis,
+) -> Result<u64, CoreError> {
+    let mut transaction = pool.begin().await?;
+    let mut cleared = 0;
+    cleared += sqlx::query(
+        "UPDATE users SET current_reminder_ref = NULL, updated_at = ? WHERE current_reminder_ref = ?",
+    )
+    .bind(now.0)
+    .bind(ext_ref)
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected();
+    cleared += sqlx::query(
+        "UPDATE users SET current_poll_ref = NULL, updated_at = ? WHERE current_poll_ref = ?",
+    )
+    .bind(now.0)
+    .bind(ext_ref)
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected();
+    transaction.commit().await?;
+    Ok(cleared)
+}
+
+/// Supprime définitivement un workflow et tout ce qui en dépend.
+pub async fn delete_workflow_data(pool: &SqlitePool, workflow_id: &str) -> Result<(), CoreError> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query(
+        "DELETE FROM execution_tasks WHERE subscription_id IN (SELECT id FROM subscriptions WHERE workflow_id = ?)",
+    )
+    .bind(workflow_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query(
+        "DELETE FROM deliveries WHERE subscription_id IN (SELECT id FROM subscriptions WHERE workflow_id = ?)",
+    )
+    .bind(workflow_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query("DELETE FROM subscriptions WHERE workflow_id = ?")
+        .bind(workflow_id)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query("DELETE FROM workflows WHERE id = ?")
+        .bind(workflow_id)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Exécution des tâches
+// ---------------------------------------------------------------------------
+
+/// Tâches à traiter : `PENDING` échues ou `PROCESSING` abandonnées.
+pub async fn list_due_task_ids(
+    pool: &SqlitePool,
+    now: TimestampMillis,
+    stale_before: TimestampMillis,
+    limit: i64,
+) -> Result<Vec<String>, CoreError> {
+    let rows = sqlx::query(
+        "SELECT id FROM execution_tasks WHERE (status = 'PENDING' AND run_at <= ?) OR (status = 'PROCESSING' AND updated_at < ?) ORDER BY run_at ASC, id ASC LIMIT ?",
+    )
+    .bind(now.0)
+    .bind(stale_before.0)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    let mut ids = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let id: String = sqlx::Row::try_get(row, "id")?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+/// Réserve une tâche (`PROCESSING`, +1 tentative). Retourne `false` si déjà réservée.
+pub async fn claim_execution_task(
+    pool: &SqlitePool,
+    id: &str,
+    now: TimestampMillis,
+    stale_before: TimestampMillis,
+) -> Result<bool, CoreError> {
+    let result = sqlx::query(
+        "UPDATE execution_tasks SET status = 'PROCESSING', attempts = attempts + 1, updated_at = ? WHERE id = ? AND (status = 'PENDING' OR (status = 'PROCESSING' AND updated_at < ?))",
+    )
+    .bind(now.0)
+    .bind(id)
+    .bind(stale_before.0)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Passe un envoi en `SENDING` s'il est encore `PENDING` ou `SCHEDULED`.
+pub async fn start_delivery_sending(
+    pool: &SqlitePool,
+    delivery_id: &str,
+    attempts: i32,
+    now: TimestampMillis,
+) -> Result<bool, CoreError> {
+    let result = sqlx::query(
+        "UPDATE deliveries SET status = 'SENDING', attempts = ?, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'SCHEDULED')",
+    )
+    .bind(attempts)
+    .bind(now.0)
+    .bind(delivery_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn mark_delivery_done_with_attempts(
+    pool: &SqlitePool,
+    id: &str,
+    attempts: i32,
+    sent_at: TimestampMillis,
+    now: TimestampMillis,
+) -> Result<(), CoreError> {
+    sqlx::query(
+        "UPDATE deliveries SET status = 'DONE', attempts = ?, sent_at = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+    )
+    .bind(attempts)
+    .bind(sent_at.0)
+    .bind(now.0)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Replanifie une tâche (`status`, `run_at`, `attempts`) et met à jour son envoi.
+#[allow(clippy::too_many_arguments)]
+pub async fn reschedule_task_and_delivery(
+    pool: &SqlitePool,
+    task_id: &str,
+    run_at: TimestampMillis,
+    task_attempts: i32,
+    delivery_id: &str,
+    delivery_status: &str,
+    delivery_attempts: i32,
+    last_error: Option<&str>,
+    now: TimestampMillis,
+) -> Result<(), CoreError> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query(
+        "UPDATE execution_tasks SET status = 'PENDING', run_at = ?, attempts = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(run_at.0)
+    .bind(task_attempts)
+    .bind(now.0)
+    .bind(task_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query(
+        "UPDATE deliveries SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(delivery_status)
+    .bind(delivery_attempts)
+    .bind(last_error)
+    .bind(now.0)
+    .bind(delivery_id)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Termine une tâche et son envoi avec un statut d'échec ou d'annulation.
+#[allow(clippy::too_many_arguments)]
+pub async fn finish_task_and_delivery(
+    pool: &SqlitePool,
+    task_id: &str,
+    task_status: &str,
+    delivery_id: &str,
+    delivery_status: &str,
+    delivery_attempts: i32,
+    last_error: Option<&str>,
+    now: TimestampMillis,
+) -> Result<(), CoreError> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("UPDATE execution_tasks SET status = ?, updated_at = ? WHERE id = ?")
+        .bind(task_status)
+        .bind(now.0)
+        .bind(task_id)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query(
+        "UPDATE deliveries SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(delivery_status)
+    .bind(delivery_attempts)
+    .bind(last_error)
+    .bind(now.0)
+    .bind(delivery_id)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -20,6 +20,8 @@ pub struct CommandContext {
     pub reply: Option<ReplyRef>,
     /// Entités du message de commande (conservées par `.rappel msg` par exemple).
     pub entities: Vec<Entity>,
+    /// Texte brut du message de commande, utilisé pour découper ses entités.
+    pub raw_text: String,
 }
 
 impl CommandContext {
@@ -31,6 +33,7 @@ impl CommandContext {
             message_id: message.message_id,
             reply: message.reply.clone(),
             entities: message.entities.clone(),
+            raw_text: message.raw_text.clone(),
         }
     }
 }

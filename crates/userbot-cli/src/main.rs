@@ -65,6 +65,7 @@ async fn simulate_command(text: &str, json: bool) -> Result<()> {
         message_id: MessageId(0),
         reply: None,
         entities: Vec::new(),
+        raw_text: String::new(),
     };
     let reply = service.dispatch(text, &context).await;
     if json {

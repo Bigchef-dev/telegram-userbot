@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Helpers de test partagés par les tests unitaires du crate.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -50,6 +50,7 @@ pub struct FakeTelegramGateway {
     link: Mutex<Option<String>>,
     sent_messages: Mutex<Vec<SendMessageRequest>>,
     sent_files: Mutex<Vec<SendFileRequest>>,
+    send_errors: Mutex<VecDeque<TelegramError>>,
     next_message_id: AtomicI32,
 }
 
@@ -70,12 +71,31 @@ impl FakeTelegramGateway {
             link: Mutex::new(None),
             sent_messages: Mutex::new(Vec::new()),
             sent_files: Mutex::new(Vec::new()),
+            send_errors: Mutex::new(VecDeque::new()),
             next_message_id: AtomicI32::new(1),
         }
     }
 
     pub fn with_poll(self, poll: PollSnapshot) -> Self {
         *self.poll.lock().unwrap() = Some(poll);
+        self
+    }
+
+    pub fn with_self_id(self, self_id: TelegramUserId) -> Self {
+        Self {
+            self_id: Some(self_id),
+            ..self
+        }
+    }
+
+    pub fn with_profile(self, profile: Profile) -> Self {
+        *self.profile.lock().unwrap() = Some(profile);
+        self
+    }
+
+    /// Fait échouer les prochains envois dans l'ordre fourni.
+    pub fn with_send_errors(self, errors: Vec<TelegramError>) -> Self {
+        self.send_errors.lock().unwrap().extend(errors);
         self
     }
 
@@ -124,6 +144,9 @@ impl TelegramGateway for FakeTelegramGateway {
         &self,
         request: SendMessageRequest,
     ) -> Result<SentMessage, TelegramError> {
+        if let Some(error) = self.send_errors.lock().unwrap().pop_front() {
+            return Err(error);
+        }
         self.sent_messages.lock().unwrap().push(request);
         let id = self.next_message_id.fetch_add(1, Ordering::SeqCst);
         Ok(SentMessage { id: MessageId(id) })

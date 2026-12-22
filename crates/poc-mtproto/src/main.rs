@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use userbot_core::CoreError;
 use userbot_core::commands::{
-    CommandContext, CommandService, HelpCommandHandler, UncibleCommandHandler,
+    CommandContext, CommandService, HelpCommandHandler, ReminderCommandHandler,
+    UncibleCommandHandler,
 };
 use userbot_core::config::{LogLevel, RuntimeConfig};
 use userbot_core::domain::{
@@ -410,6 +411,7 @@ async fn build_command_service(
     let reminders = Arc::new(ReminderService::new(pool, gateway));
     Ok(CommandService::new(vec![
         Arc::new(HelpCommandHandler),
+        Arc::new(ReminderCommandHandler::new(reminders.clone())),
         Arc::new(UncibleCommandHandler::new(reminders)),
     ]))
 }

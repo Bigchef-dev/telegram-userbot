@@ -81,15 +81,21 @@ $BIN --env-file $ENV listen --include-incoming --reply-commands \
 
 - **Attendu** : `.help` produit une réponse dans le même chat, en reply du message de
   commande (`linkPreview: false`), contenant l'aide (sections Rappels / Sondages / Divers,
-  sans `.group`). `.option …` et les commandes reconnues mais non implémentées
-  (`.rappel`, `.sondage`, `.uncible`) répondent `Commande inconnue. Utilisez .help`.
+  sans `.group`). `.option …` et `.sondage` (reconnue mais non implémentée) répondent
+  `Commande inconnue. Utilisez .help`.
 - Vérifier aussi que le message de réponse (qui ne commence pas par `.`) ne déclenche pas
   de nouvelle commande.
+- `.rappel` sans rappel courant répond `Aucun rappel configuré.` (test :
+  `--self-ping ".rappel list"`), `.rappel` sans réponse à une option fait de même,
+  `.rappel status` répond `Aucun rappel courant. Répondez à une option avec .rappel ou
+  utilisez .rappel list.` et `.rappel` avec une syntaxe inconnue affiche l'usage.
 - `.uncible` sans réponse à une option répond `Usage: répondez au message de l’option avec
-  .uncible` (même test avec `--self-ping ".uncible"`). Le cas complet (réponse à une option
-  avec un rappel sélectionné) annule les envois actifs et passe l'abonnement en `OPT_OUT` ;
-  il se vérifie après implémentation de `.rappel` ou sur une base copiée contenant un
-  déclencheur `POLL_OPTION`.
+  .uncible` (même test avec `--self-ping ".uncible"`). Les cas complets (`.rappel` puis
+  `.uncible` en réponse à une option de sondage) se vérifient avec deux comptes ou sur une
+  base copiée contenant un déclencheur `POLL_OPTION` / un abonnement `ACTIVE`.
+- Les envois `.rappel send` partent immédiatement (tâches exécutées par le listener) ; les
+  envois `.rappel planifier` restent `PENDING`/`SCHEDULED` en base jusqu'à ce que
+  l'ordonnanceur de l'étape 3 les traite (`ExecutionService::find_due_task_ids`).
 
 ### 3. Sondage public : métadonnées et octets d'option
 
