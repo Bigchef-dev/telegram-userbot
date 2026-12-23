@@ -1064,7 +1064,8 @@ mod tests {
     };
     use crate::domain::status::{delivery, subscription, task};
     use crate::domain::{
-        Entity, MessageId, OptionBytes, PollOptionSnapshot, PollSnapshot, ReplyRef, TelegramUserId,
+        Entity, MessageId, OptionBytes, PollOptionSnapshot, PollSnapshot, PollVoters, Profile,
+        ReplyRef, TelegramUserId,
     };
     use crate::telegram::TelegramGateway;
     use crate::test_support::{FakeTelegramGateway, TestDb};
@@ -1281,6 +1282,66 @@ mod tests {
                 .await,
             Err(CoreError::NotFound(message)) if message.contains("n’est pas un sondage")
         ));
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn status_lists_voters_after_poll_sync() {
+        let db = seed("synced").await;
+        repos::update_workflow_step_payload(
+            &db.pool,
+            "step-1",
+            r#"{"send":false,"text":"","replyToOption":true,"chatId":"-100123","pollMessageId":100}"#,
+        )
+        .await
+        .unwrap();
+        let voters = PollVoters {
+            voters: [(43, "u43"), (44, "u44"), (45, "u45")]
+                .into_iter()
+                .map(|(id, username)| {
+                    (
+                        TelegramUserId(id),
+                        Profile {
+                            display_name: None,
+                            username: Some(username.to_owned()),
+                        },
+                    )
+                })
+                .collect(),
+            pages: 1,
+        };
+        // Le compte de la session (42) est l'opérateur : jamais listé comme destinataire.
+        let gateway = Arc::new(
+            FakeTelegramGateway::new()
+                .with_self_id(TelegramUserId(42))
+                .with_poll_voters(voters),
+        );
+        let service = self_service(&db, gateway.clone());
+        let totals = crate::services::PollSyncService::new(db.pool.clone(), gateway)
+            .sync_all()
+            .await
+            .unwrap();
+        assert_eq!(totals.added, 3);
+
+        let reply = service.status(TelegramUserId(42)).await.unwrap();
+        assert!(
+            reply.text.contains("Envois des utilisateurs (3) :"),
+            "{}",
+            reply.text
+        );
+        for username in ["@u43", "@u44", "@u45"] {
+            assert!(
+                reply.text.contains(&format!("{username} — EN_ATTENTE")),
+                "{}",
+                reply.text
+            );
+        }
+        // Le compte de la session n'est jamais abonné ni désabonné par la synchro.
+        let operator = repos::find_subscription(&db.pool, 42, "wf-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(operator.status, subscription::ACTIVE);
         db.cleanup().await;
     }
 

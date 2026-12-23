@@ -81,6 +81,11 @@ impl FakeTelegramGateway {
         self
     }
 
+    pub fn with_poll_voters(self, voters: PollVoters) -> Self {
+        *self.poll_voters.lock().unwrap() = Some(voters);
+        self
+    }
+
     pub fn with_self_id(self, self_id: TelegramUserId) -> Self {
         Self {
             self_id: Some(self_id),

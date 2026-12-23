@@ -162,7 +162,15 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 - [x] `PollAudienceService` : seul écrivain des subscriptions/deliveries d’audience,
       exclusion opérateur, `ensure_subscriber`, `active_recipients`,
       `cancel_workflow_active`, opt-out, `delete_workflow_data`.
-- [ ] `PollCampaignService`, `PollSyncService`.
+- [x] `PollAudienceService::sync_voters` + `unsubscribe` : ajoute/réactive les votants,
+      retire les non-votants `ACTIVE` (`UNSUBSCRIBED` / `DONE_UNSUBSCRIBED`), laisse
+      `OPT_OUT` et `RESPONDED` intacts, ignore le compte de la session.
+- [x] `PollSyncService` (partie rappels) : `sync_all` sur les déclencheurs `POLL_OPTION`
+      actifs, `get_poll_voters` par option, logs `poll.sync` / `poll.sync_skipped`
+      (sondage anonyme → aucune écriture), boucle périodique dans le listener POC
+      (`POLL_SYNC_INTERVAL_MS`, tick immédiat, non réentrante).
+- [ ] `PollCampaignService`, `PollSyncService` (campagnes `POLL`, `sync_non_voters`,
+      `refresh_campaign_runs`).
 - [x] `ReminderService` (payload `WorkflowPayload`, vues `status`/`users`, envoi/plan).
 - [x] `ExecutionService` : claim atomique, transitions conditionnelles,
       `MAX_SEND_ATTEMPTS = 3`, backoff exponentiel plafonné, FloodWait sans consommer
@@ -170,7 +178,9 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 - [ ] Suppression des messages programmés Telegram et réconciliation des envois
       `SCHEDULED` : non portés (le scheduling natif est abandonné, les envois planifiés
       sont des tâches `PENDING` exécutées par l’ordonnanceur).
-- [ ] Schedulers avec garde de non-réentrance et `CancellationToken` pour tous les sleeps.
+- [ ] Schedulers avec garde de non-réentrance et `CancellationToken` pour tous les sleeps
+      (synchro des votants : boucle non réentrante ajoutée au listener POC ; ordonnanceur
+      d’exécution des tâches et runtime headless restent à faire).
 - [ ] Export CSV : contenu et format identiques, sortie fichier/bytes.
 - [ ] Tests unitaires avec `FakeTelegramGateway` couvrant les cas limites.
 

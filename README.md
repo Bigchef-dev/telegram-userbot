@@ -141,6 +141,11 @@ cargo run -p poc-mtproto -- --env-file .env listen --include-incoming --reply-co
 ```
 
 Le bot répond dans le même chat, en reply du message de commande, sans aperçu de lien.
+Dans ce mode, le listener lance aussi la **synchro des votants** toutes les
+`POLL_SYNC_INTERVAL_MS` (60 s par défaut, premier passage au démarrage) : chaque votant
+d’une option de rappel devient abonné `ACTIVE`, un abonné qui n’a pas voté passe
+`UNSUBSCRIBED`, un votant revenu est réactivé (`.uncible`/`OPT_OUT` restent intacts).
+C’est ce qui alimente `.rappel status` et les destinataires de `.rappel send`.
 Pour un test autonome sans second client, cibler un canal de test :
 
 ```bash

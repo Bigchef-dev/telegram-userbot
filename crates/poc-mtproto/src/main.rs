@@ -18,7 +18,7 @@ use userbot_core::config::{LogLevel, RuntimeConfig};
 use userbot_core::domain::{
     ChatId, Entity, MessageId, OptionBytes, SendFileRequest, SendMessageRequest, TelegramError,
 };
-use userbot_core::services::ReminderService;
+use userbot_core::services::{PollSyncService, ReminderService};
 use userbot_core::telegram::utf16::utf16_len;
 use userbot_core::telegram::{
     FileSessionStore, GrammersGateway, PersistentSession, SessionBlob, SessionStore,
@@ -388,14 +388,21 @@ async fn cmd_profile(cli: &Cli, user_id: i64) -> Result<()> {
     }))
 }
 
-/// Construit le service de commandes avec les handlers disponibles pour le POC.
+/// Services du listener : commandes et synchro périodique des votants.
+struct ListenerServices {
+    commands: CommandService,
+    poll_sync: Arc<PollSyncService>,
+    poll_sync_interval: std::time::Duration,
+}
+
+/// Construit les services du listener avec les handlers disponibles pour le POC.
 ///
 /// Le POC ne publie pas de configuration : il dérive `RuntimeConfig` de l'environnement
 /// du fichier `--env-file`, ouvre la base indiquée et y applique les migrations.
-async fn build_command_service(
+async fn build_listener_services(
     env: &EnvMap,
     gateway: Arc<dyn TelegramGateway>,
-) -> Result<CommandService> {
+) -> Result<ListenerServices> {
     let base = std::env::current_dir()?;
     let mut values = env.values_clone();
     // La session est gérée par le POC lui-même (fichier `--session`).
@@ -409,15 +416,19 @@ async fn build_command_service(
         .await
         .map_err(core_to_anyhow)?;
     let reminders = Arc::new(ReminderService::new(
-        pool,
-        gateway,
+        pool.clone(),
+        gateway.clone(),
         config.schedule_timezone.clone(),
     ));
-    Ok(CommandService::new(vec![
-        Arc::new(HelpCommandHandler),
-        Arc::new(ReminderCommandHandler::new(reminders.clone())),
-        Arc::new(UncibleCommandHandler::new(reminders)),
-    ]))
+    Ok(ListenerServices {
+        commands: CommandService::new(vec![
+            Arc::new(HelpCommandHandler),
+            Arc::new(ReminderCommandHandler::new(reminders.clone())),
+            Arc::new(UncibleCommandHandler::new(reminders)),
+        ]),
+        poll_sync: Arc::new(PollSyncService::new(pool, gateway)),
+        poll_sync_interval: config.poll_sync_interval,
+    })
 }
 
 async fn cmd_listen(
@@ -433,12 +444,44 @@ async fn cmd_listen(
     let gateway = Arc::new(ctx.connect().await?);
     ensure_authorized(&gateway).await?;
     let mut receiver = gateway.incoming();
-    let command_service = if reply_commands {
+    let services = if reply_commands {
         let gateway_dyn: Arc<dyn TelegramGateway> = gateway.clone();
-        Some(build_command_service(&ctx.env, gateway_dyn).await?)
+        Some(build_listener_services(&ctx.env, gateway_dyn).await?)
     } else {
         None
     };
+    let command_service = services.as_ref().map(|services| &services.commands);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let poll_sync_task = services.as_ref().map(|services| {
+        let poll_sync = Arc::clone(&services.poll_sync);
+        let interval = services.poll_sync_interval;
+        tokio::spawn(async move {
+            let mut shutdown = shutdown_rx;
+            loop {
+                match poll_sync.sync_all().await {
+                    Ok(totals) if totals.changed() => {
+                        let _ = emit(json!({
+                            "poll_sync": {
+                                "added": totals.added,
+                                "removed": totals.removed,
+                                "reactivated": totals.reactivated,
+                                "failed": totals.failed,
+                            }
+                        }));
+                    }
+                    Ok(totals) if totals.failed > 0 => {
+                        eprintln!("poll-sync : {} échec(s)", totals.failed);
+                    }
+                    Ok(_) => {}
+                    Err(error) => eprintln!("poll-sync échoué : {error}"),
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(interval) => {}
+                    _ = shutdown.changed() => break,
+                }
+            }
+        })
+    });
     emit(json!({
         "listening": true,
         "include_incoming": include_incoming,
@@ -506,7 +549,7 @@ async fn cmd_listen(
                             "entities": entities,
                             "reply": reply,
                         }))?;
-                        if let Some(command_service) = command_service.as_ref()
+                        if let Some(command_service) = command_service
                             && message.outgoing
                         {
                             let text = message.raw_text.trim();
@@ -539,6 +582,10 @@ async fn cmd_listen(
                 }
             }
         }
+    }
+    let _ = shutdown_tx.send(true);
+    if let Some(task) = poll_sync_task {
+        let _ = task.await;
     }
     Ok(())
 }

@@ -96,6 +96,12 @@ $BIN --env-file $ENV listen --include-incoming --reply-commands \
 - Les envois `.rappel send` partent immédiatement (tâches exécutées par le listener) ; les
   envois `.rappel planifier` restent `PENDING`/`SCHEDULED` en base jusqu'à ce que
   l'ordonnanceur de l'étape 3 les traite (`ExecutionService::find_due_task_ids`).
+- Synchro des votants : au lancement du listener puis toutes les `POLL_SYNC_INTERVAL_MS`,
+  un événement `{"poll_sync": {"added": N, …}}` est émis quand des abonnements changent.
+  Après le premier tick, `.rappel status` d'une option votée doit lister les votants
+  (`Envois des utilisateurs (N) :` + lignes `EN_ATTENTE`), et `.rappel list` rester
+  inchangé. Un sondage anonyme ou une erreur réseau ne doit rien créer
+  (`poll.sync_skipped`, journalisé).
 - Dates de `.rappel planifier` (heure obligatoire) : `demain 9h`, `24/12 18h30`, `18h30`,
   `2026-12-24T18:00Z`. Vérifier que la confirmation affiche l'heure locale et l'heure UTC
   (ex. `le 24/12/2026 à 18h00 (UTC+01:00) — 17:00 UTC` avec `SCHEDULE_TIMEZONE=Europe/Paris`),
