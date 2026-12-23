@@ -123,13 +123,13 @@ enum Command {
         /// Exporte les votants de toutes les options du sondage
         #[arg(long)]
         all_options: bool,
-        /// Ajoute la bio Telegram (NOTE) via users.getFullUser (un appel par contact)
+        /// Désactive la bio Telegram (NOTE) — activée par défaut via users.getFullUser
         #[arg(long)]
-        with_bio: bool,
-        /// Ajoute les groupes en commun (CATEGORIES) via messages.getCommonChats
+        without_bio: bool,
+        /// Désactive les groupes en commun (CATEGORIES) — activés par défaut
         #[arg(long)]
-        with_groups: bool,
-        /// Nombre maximal de groupes en commun par contact
+        without_groups: bool,
+        /// Nombre maximal de groupes en commun par contact (3 par défaut)
         #[arg(long, default_value_t = userbot_core::export::DEFAULT_MAX_GROUPS)]
         max_groups: usize,
         /// Chemin de sortie explicite (sinon EXPORT_DIR horodaté)
@@ -1266,8 +1266,8 @@ async fn main() -> Result<()> {
             poll_message_id,
             option_base64,
             all_options,
-            with_bio,
-            with_groups,
+            without_bio,
+            without_groups,
             max_groups,
             output,
             dry_run,
@@ -1279,8 +1279,8 @@ async fn main() -> Result<()> {
                     poll_message_id: *poll_message_id,
                     option_base64: option_base64.clone(),
                     all_options: *all_options,
-                    with_bio: *with_bio,
-                    with_groups: *with_groups,
+                    with_bio: !*without_bio,
+                    with_groups: !*without_groups,
                     max_groups: *max_groups,
                     output: output.clone(),
                     dry_run: *dry_run,

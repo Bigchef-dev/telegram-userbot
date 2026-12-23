@@ -257,12 +257,13 @@ les groupes en commun avec l’opérateur. Chacune a un emplacement vCard 4.0 st
       `CATEGORIES:<Groupe A>,<Groupe B>,…` (liste texte vCard 4.0, virgules séparatrices,
       `,` `;` `\` échappés dans chaque titre). Titres dédoublonnés, triés (ordre
       alphabétique), vides ignorés ; aucun `CATEGORIES` si la liste est vide. Plafond par
-      défaut de 10 groupes (`--max-groups <n>`), pagination `getCommonChats` arrêtée dès
+      défaut de 3 groupes (`--max-groups <n>`), pagination `getCommonChats` arrêtée dès
       le plafond ; chats inaccessibles (`ChatForbidden`, `ChannelForbidden`, …) et
       opérateur exclus. Une erreur par contact est journalisée
       (`contacts.groups_skipped`) sans faire échouer l’export.
-- [x] **Coût réseau** : bio et groupes nécessitent un appel API par contact ; ils restent
-      **opt-in** (`--with-bio`, `--with-groups`) pour ne pas modifier l’export par défaut.
+- [x] **Coût réseau** : bio et groupes nécessitent un appel API par contact ; ils sont
+      **appliqués par défaut** (bio + groupes, 3 groupes au plus) et désactivables avec
+      `--without-bio` / `--without-groups` (`EnrichmentOptions::none()`).
       Appels séquentiels, `FloodWait` attendu puis requête retentée une fois, échec
       définitif du champ ignoré.
 - [x] **Gateway** : `get_user_full(user_id) -> Option<String>` (bio) et
@@ -280,11 +281,11 @@ les groupes en commun avec l’opérateur. Chacune a un emplacement vCard 4.0 st
       échappés, plafonnés ; `CATEGORIES` absent sans groupe ; échec API par contact sans
       faire échouer l’export ; golden mis à jour avec un contact bio + groupes ;
       invariants (UTF-8 sans BOM, CRLF, ≤ 75 octets) vérifiés sur le fichier enrichi.
-- [x] **Documentation** : README (options `--with-bio`, `--with-groups`, `--max-groups`,
-      emplacements `NICKNAME`/`NOTE`/`CATEGORIES`), `scripts/poc/run-checks.md` (contrôle
-      des trois champs) et vérification réelle.
+- [x] **Documentation** : README (enrichissement par défaut, options `--without-bio`,
+      `--without-groups`, `--max-groups`, emplacements `NICKNAME`/`NOTE`/`CATEGORIES`),
+      `scripts/poc/run-checks.md` (contrôle des trois champs) et vérification réelle.
 - [x] **Vérification réelle** : 2 votants exportés avec groupes communs
-      (`CATEGORIES:…`) ; 170 contacts avec `--with-bio --with-groups --max-groups 3` :
+      (`CATEGORIES:…`) ; 170 contacts avec l’enrichissement par défaut (3 groupes) :
       42 bios, 155 listes de groupes, 49 `NICKNAME`, 0 échec, 0 ligne > 75 octets.
 
 ### Source, sortie et options

@@ -138,11 +138,12 @@ $BIN --env-file $ENV export-contacts <chat_id> --poll-message-id <id> \
   `TEL;VALUE=uri;TYPE=cell,voice:tel:+…` en E.164.
 - Sans `--output` : fichier `contacts-AAAAMMJJ-HHMMSS.vcf` dans `EXPORT_DIR` (0600) et
   purge des exports plus vieux que `EXPORT_RETENTION_DAYS` ; `--dry-run` n'écrit rien.
-- Enrichissement : `--with-bio --with-groups --max-groups 3` → le résumé JSON contient
+- Enrichissement (par défaut) : le résumé JSON contient
   `"enriched": {"bios": …, "group_lists": …, "failures": 0}` ; les cartes enrichies
   portent `NICKNAME:<username>` + `URL:https://t.me/<username>`, `NOTE:<bio>\nTelegram
-  tg://user?id=…` et `CATEGORIES:<Groupe A>,<Groupe B>` (triés, dédoublonnés, ≤ 3).
-  Sans ces options, aucun appel réseau d'enrichissement et aucun `CATEGORIES`.
+  tg://user?id=…` et `CATEGORIES:<Groupe A>,<Groupe B>` (triés, dédoublonnés, ≤ 3 grâce
+  à `--max-groups`, 3 par défaut). Avec `--without-bio --without-groups`, aucun appel
+  réseau d'enrichissement, `enriched` à zéro et aucun `CATEGORIES`.
 - Contrôle rapide : `grep -c '^BEGIN:VCARD' fichier.vcf` = nombre de contacts ; aucun
   `X-`, `item1.` ou `PHOTO` base64.
 

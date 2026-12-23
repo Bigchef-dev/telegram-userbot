@@ -8,8 +8,8 @@ use crate::domain::{TelegramError, TelegramUserId};
 use crate::export::vcard::{VCardContact, normalize_bio};
 use crate::telegram::TelegramGateway;
 
-/// Nombre maximal de groupes en commun repris par contact.
-pub const DEFAULT_MAX_GROUPS: usize = 10;
+/// Nombre maximal de groupes en commun repris par contact (défaut de l'export).
+pub const DEFAULT_MAX_GROUPS: usize = 3;
 
 /// Options d'enrichissement (un appel réseau par contact et par champ activé).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,7 +20,19 @@ pub struct EnrichmentOptions {
 }
 
 impl Default for EnrichmentOptions {
+    /// Enrichissement activé par défaut : bio et groupes en commun, 3 groupes au plus.
     fn default() -> Self {
+        Self {
+            with_bio: true,
+            with_common_groups: true,
+            max_groups: DEFAULT_MAX_GROUPS,
+        }
+    }
+}
+
+impl EnrichmentOptions {
+    /// Aucun appel réseau d'enrichissement (export minimal).
+    pub fn none() -> Self {
         Self {
             with_bio: false,
             with_common_groups: false,
@@ -175,13 +187,27 @@ mod tests {
         contacts_from_profiles(&entries, None, REV).contacts
     }
 
+    #[test]
+    fn default_options_enrich_with_three_groups() {
+        let options = EnrichmentOptions::default();
+        assert!(options.with_bio);
+        assert!(options.with_common_groups);
+        assert_eq!(options.max_groups, 3);
+        assert_eq!(DEFAULT_MAX_GROUPS, 3);
+
+        let none = EnrichmentOptions::none();
+        assert!(!none.with_bio);
+        assert!(!none.with_common_groups);
+        assert_eq!(none.max_groups, 3);
+    }
+
     #[tokio::test]
     async fn disabled_options_make_no_changes() {
         let gateway = FakeTelegramGateway::new()
             .with_bio(10, "Bio de Claire")
             .with_common_chats(10, &["Groupe A"]);
         let mut contacts = contacts();
-        let report = enrich_contacts(&mut contacts, &gateway, &EnrichmentOptions::default()).await;
+        let report = enrich_contacts(&mut contacts, &gateway, &EnrichmentOptions::none()).await;
         assert_eq!(
             report,
             EnrichmentReport {
