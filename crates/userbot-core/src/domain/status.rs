@@ -162,6 +162,16 @@ mod tests {
     }
 
     #[test]
+    fn retry_delay_grows_then_caps() {
+        assert_eq!(retry_delay_ms(0), 15_000);
+        assert_eq!(retry_delay_ms(1), 15_000);
+        assert_eq!(retry_delay_ms(2), 30_000);
+        assert_eq!(retry_delay_ms(3), 60_000);
+        assert_eq!(retry_delay_ms(10), 15 * 60 * 1000);
+        assert_eq!(retry_delay_ms(99), 15 * 60 * 1000);
+    }
+
+    #[test]
     fn labels_unknown_status_as_pending() {
         assert_eq!(OptionStatus::label("EN_COURS"), "EN_COURS");
         assert_eq!(OptionStatus::label("bizarre"), "EN_ATTENTE");

@@ -179,10 +179,44 @@ La procédure complète (12 vérifications, critères go/no-go) est dans
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
 cargo build --release --locked -p poc-mtproto
 ```
+
+### Tests : trois niveaux
+
+| Niveau | Où | Contenu |
+| --- | --- | --- |
+| Unitaires | `src/**` (`#[cfg(test)]`) | parser, réponses, horloge, fuseaux, repos, services, ordonnanceurs |
+| Intégration in-process | `crates/userbot-core/tests/scenarios.rs` | 15 scénarios (S1–S15) sans réseau : rappel complet, planifié à l'heure, reprise après crash, retries/backoff, FloodWait, erreurs permanentes, `.uncible`, non-votants, suppression, concurrence, redémarrage, anti-spam, limites Telegram |
+| Live opt-in | `crates/userbot-core/tests/live.rs` | session réelle, jamais en CI : sondage public/anonime, ids inrécupérables, livraison d'une tâche due et d'une tâche abandonnée |
+
+Les scénarios et la suite live nécessitent la feature `test-support` (activée par
+`--all-features`). Les tests live sont marqués `#[ignore]` et se terminent en `skipped`
+si `API_ID`, `API_HASH` ou `SESSION_STRING` manquent :
+
+```bash
+set -a && . ./.env && set +a
+cargo test -p userbot-core --features test-support --test live -- --ignored --nocapture
+```
+
+Variable optionnelle : `LIVE_NON_ADMIN_CHAT_ID` (canal où le compte n'est pas admin)
+pour la sonde « `CHAT_ADMIN_REQUIRED` ». Chaque test live nettoie ses messages et
+utilise une session temporaire dans `/tmp` (aucune session ni base de production n'est
+touchée).
+
+Couverture (seuil CI : 80 % de lignes, `userbot-core` + CLI hors binaires) :
+
+```bash
+cargo llvm-cov --workspace --all-features --locked --lcov --output-path lcov.info \
+  --ignore-filename-regex 'crates/poc-mtproto/|crates/userbot-cli/src/main\.rs' \
+  --fail-under-lines 80
+```
+
+Horloge des tests : les services lisent l'heure via `userbot_core::clock::Clock`
+(`system`, `fixed`, `set`/`advance`) → les scénarios temporels sont déterministes, sans
+sleep réel.
 
 Le POC MTProto se lance avec `target/debug/poc-mtproto --help`. Sa procédure de
 vérification est décrite dans
@@ -252,8 +286,9 @@ Dans GitHub :
 
 ## CI/CD
 
-- [`ci.yml`](./.github/workflows/ci.yml) : `fmt`, `clippy`, tests Rust et vérification
-  orthographique (`typos`) ;
+- [`ci.yml`](./.github/workflows/ci.yml) : `fmt`, `clippy` et tests Rust (`--all-features`),
+  couverture `cargo-llvm-cov` avec seuil bloquant à 80 % (artefact `coverage-lcov`) et
+  vérification orthographique (`typos`) ;
 - [`security.yml`](./.github/workflows/security.yml) : gitleaks, `cargo-deny`,
   dependency review et planification hebdomadaire ;
 - [`docker.yml`](./.github/workflows/docker.yml) : build sur les PR et publication sur

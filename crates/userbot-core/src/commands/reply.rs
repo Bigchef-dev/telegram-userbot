@@ -258,4 +258,39 @@ mod tests {
         assert_eq!(value["entities"][0]["className"], "MessageEntityTextUrl");
         assert_eq!(value["entities"][0]["url"], "https://t.me/alice");
     }
+    #[test]
+    fn truncation_keeps_limits_and_entities_in_bounds_for_varied_inputs() {
+        let samples = [
+            "",
+            "a",
+            "é😀中文",
+            "ligne\n\nsuite",
+            &"x".repeat(REPLY_TEXT_LIMIT + 50),
+            &"😀".repeat(3_000),
+        ];
+        for sample in samples {
+            for link_first in [true, false] {
+                let builder = if link_first {
+                    TextBuilder::new()
+                        .link("Début", "https://t.me/a")
+                        .push(sample)
+                } else {
+                    TextBuilder::new()
+                        .push(sample)
+                        .link("Fin", "https://t.me/b")
+                };
+                let reply = truncate_reply(builder.build(), REPLY_TEXT_LIMIT);
+                let length = utf16_len(&reply.text);
+                assert!(length <= REPLY_TEXT_LIMIT, "longueur {length}");
+                for entity in &reply.entities {
+                    let start = usize::try_from(entity.offset).unwrap();
+                    let end = start + usize::try_from(entity.length).unwrap();
+                    assert!(
+                        end <= length,
+                        "entité hors bornes : {start}..{end} > {length}"
+                    );
+                }
+            }
+        }
+    }
 }

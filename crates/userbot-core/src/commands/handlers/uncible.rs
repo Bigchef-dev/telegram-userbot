@@ -88,6 +88,7 @@ mod tests {
         let reminders = Arc::new(ReminderService::new(
             db.pool.clone(),
             gateway,
+            crate::clock::Clock::system(),
             crate::schedule::ScheduleClock::default(),
         ));
         CommandService::new(vec![Arc::new(UncibleCommandHandler::new(reminders))])
@@ -137,6 +138,7 @@ mod tests {
         let reminders = Arc::new(ReminderService::new(
             db.pool.clone(),
             gateway_empty,
+            crate::clock::Clock::system(),
             crate::schedule::ScheduleClock::default(),
         ));
         let service = CommandService::new(vec![Arc::new(UncibleCommandHandler::new(reminders))]);

@@ -18,7 +18,9 @@ use userbot_core::config::{LogLevel, RuntimeConfig};
 use userbot_core::domain::{
     ChatId, Entity, MessageId, OptionBytes, SendFileRequest, SendMessageRequest, TelegramError,
 };
-use userbot_core::services::{PollSyncService, ReminderService};
+use userbot_core::services::{
+    ExecutionScheduler, PollSyncScheduler, PollSyncService, ReminderService, run_periodic,
+};
 use userbot_core::telegram::utf16::utf16_len;
 use userbot_core::telegram::{
     FileSessionStore, GrammersGateway, PersistentSession, SessionBlob, SessionStore,
@@ -388,11 +390,13 @@ async fn cmd_profile(cli: &Cli, user_id: i64) -> Result<()> {
     }))
 }
 
-/// Services du listener : commandes et synchro périodique des votants.
+/// Services du listener : commandes, synchro des votants et exécution des envois dus.
 struct ListenerServices {
     commands: CommandService,
-    poll_sync: Arc<PollSyncService>,
+    poll_sync: Arc<PollSyncScheduler>,
+    execution: Arc<ExecutionScheduler>,
     poll_sync_interval: std::time::Duration,
+    execution_interval: std::time::Duration,
 }
 
 /// Construit les services du listener avec les handlers disponibles pour le POC.
@@ -415,19 +419,26 @@ async fn build_listener_services(
     userbot_core::db::run_migrations(&pool)
         .await
         .map_err(core_to_anyhow)?;
+    let clock = userbot_core::clock::Clock::system();
     let reminders = Arc::new(ReminderService::new(
         pool.clone(),
         gateway.clone(),
+        clock.clone(),
         config.schedule_timezone.clone(),
     ));
+    let execution = Arc::new(ExecutionScheduler::new(Arc::clone(reminders.execution())));
     Ok(ListenerServices {
         commands: CommandService::new(vec![
             Arc::new(HelpCommandHandler),
             Arc::new(ReminderCommandHandler::new(reminders.clone())),
             Arc::new(UncibleCommandHandler::new(reminders)),
         ]),
-        poll_sync: Arc::new(PollSyncService::new(pool, gateway)),
+        poll_sync: Arc::new(PollSyncScheduler::new(Arc::new(PollSyncService::new(
+            pool, gateway, clock,
+        )))),
+        execution,
         poll_sync_interval: config.poll_sync_interval,
+        execution_interval: config.execution_poll_interval,
     })
 }
 
@@ -453,12 +464,13 @@ async fn cmd_listen(
     let command_service = services.as_ref().map(|services| &services.commands);
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let poll_sync_task = services.as_ref().map(|services| {
-        let poll_sync = Arc::clone(&services.poll_sync);
+        let scheduler = Arc::clone(&services.poll_sync);
         let interval = services.poll_sync_interval;
-        tokio::spawn(async move {
-            let mut shutdown = shutdown_rx;
-            loop {
-                match poll_sync.sync_all().await {
+        let shutdown = shutdown_rx.clone();
+        tokio::spawn(run_periodic(interval, shutdown, move || {
+            let scheduler = Arc::clone(&scheduler);
+            async move {
+                match scheduler.tick().await {
                     Ok(totals) if totals.changed() => {
                         let _ = emit(json!({
                             "poll_sync": {
@@ -475,12 +487,30 @@ async fn cmd_listen(
                     Ok(_) => {}
                     Err(error) => eprintln!("poll-sync échoué : {error}"),
                 }
-                tokio::select! {
-                    _ = tokio::time::sleep(interval) => {}
-                    _ = shutdown.changed() => break,
+            }
+        }))
+    });
+    let execution_task = services.as_ref().map(|services| {
+        let scheduler = Arc::clone(&services.execution);
+        let interval = services.execution_interval;
+        let shutdown = shutdown_rx.clone();
+        tokio::spawn(run_periodic(interval, shutdown, move || {
+            let scheduler = Arc::clone(&scheduler);
+            async move {
+                match scheduler.tick().await {
+                    Ok(tick) if tick.changed() => {
+                        let _ = emit(json!({
+                            "execution_tick": {
+                                "processed": tick.processed,
+                                "failed": tick.failed,
+                            }
+                        }));
+                    }
+                    Ok(_) => {}
+                    Err(error) => eprintln!("exécution échouée : {error}"),
                 }
             }
-        })
+        }))
     });
     emit(json!({
         "listening": true,
@@ -585,6 +615,9 @@ async fn cmd_listen(
     }
     let _ = shutdown_tx.send(true);
     if let Some(task) = poll_sync_task {
+        let _ = task.await;
+    }
+    if let Some(task) = execution_task {
         let _ = task.await;
     }
     Ok(())

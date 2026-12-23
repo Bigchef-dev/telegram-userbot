@@ -973,39 +973,73 @@ pub async fn list_due_task_ids(
     Ok(ids)
 }
 
-/// Réserve une tâche (`PROCESSING`, +1 tentative). Retourne `false` si déjà réservée.
+/// Issue d'une tentative de réservation de tâche.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimOutcome {
+    /// Tâche `PENDING` réservée.
+    Claimed,
+    /// Tâche `PROCESSING` abandonnée (plus vieille que `stale_before`) reprise.
+    ReclaimedStale,
+    /// Tâche déjà réservée ou inexistante : rien à faire.
+    NotClaimed,
+}
+
+/// Réserve une tâche (`PROCESSING`, +1 tentative).
+///
+/// La reprise d'une tâche abandonnée est signalée par `ClaimOutcome::ReclaimedStale` :
+/// sa livraison peut être restée en `SENDING`, ce que l'exécution doit tolérer.
 pub async fn claim_execution_task(
     pool: &SqlitePool,
     id: &str,
     now: TimestampMillis,
     stale_before: TimestampMillis,
-) -> Result<bool, CoreError> {
-    let result = sqlx::query(
-        "UPDATE execution_tasks SET status = 'PROCESSING', attempts = attempts + 1, updated_at = ? WHERE id = ? AND (status = 'PENDING' OR (status = 'PROCESSING' AND updated_at < ?))",
+) -> Result<ClaimOutcome, CoreError> {
+    let fresh = sqlx::query(
+        "UPDATE execution_tasks SET status = 'PROCESSING', attempts = attempts + 1, updated_at = ? WHERE id = ? AND status = 'PENDING'",
+    )
+    .bind(now.0)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    if fresh.rows_affected() > 0 {
+        return Ok(ClaimOutcome::Claimed);
+    }
+    let stale = sqlx::query(
+        "UPDATE execution_tasks SET status = 'PROCESSING', attempts = attempts + 1, updated_at = ? WHERE id = ? AND status = 'PROCESSING' AND updated_at < ?",
     )
     .bind(now.0)
     .bind(id)
     .bind(stale_before.0)
     .execute(pool)
     .await?;
-    Ok(result.rows_affected() > 0)
+    if stale.rows_affected() > 0 {
+        return Ok(ClaimOutcome::ReclaimedStale);
+    }
+    Ok(ClaimOutcome::NotClaimed)
 }
 
 /// Passe un envoi en `SENDING` s'il est encore `PENDING` ou `SCHEDULED`.
+///
+/// Avec `allow_sending`, un envoi resté en `SENDING` (tâche abandonnée reprise) est
+/// également accepté : sans cela une reprise après crash finirait annulée.
 pub async fn start_delivery_sending(
     pool: &SqlitePool,
     delivery_id: &str,
     attempts: i32,
     now: TimestampMillis,
+    allow_sending: bool,
 ) -> Result<bool, CoreError> {
-    let result = sqlx::query(
-        "UPDATE deliveries SET status = 'SENDING', attempts = ?, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'SCHEDULED')",
-    )
-    .bind(attempts)
-    .bind(now.0)
-    .bind(delivery_id)
-    .execute(pool)
-    .await?;
+    let sql = if allow_sending {
+        "UPDATE deliveries SET status = 'SENDING', attempts = ?, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'SCHEDULED', 'SENDING')"
+    } else {
+        "UPDATE deliveries SET status = 'SENDING', attempts = ?, updated_at = ? WHERE id = ? AND status IN ('PENDING', 'SCHEDULED')"
+    };
+    let result = sqlx::query(sql)
+        .bind(attempts)
+        .bind(now.0)
+        .bind(delivery_id)
+        .execute(pool)
+        .await?;
     Ok(result.rows_affected() > 0)
 }
 
@@ -1334,6 +1368,346 @@ mod tests {
         assert_eq!(run.failed_count, 1);
         assert_eq!(run.status, "COMPLETED");
         assert_eq!(run.finished_at, Some(t1));
+        pool.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+    async fn seed_runtime_rows(pool: &SqlitePool) {
+        let t0 = TimestampMillis(1_792_710_317_916);
+        insert_workflow(pool, "wf-1", "Rappel - Oui", true)
+            .await
+            .unwrap();
+        insert_trigger(
+            pool,
+            &TriggerRow {
+                id: "trig-1".into(),
+                workflow_id: "wf-1".into(),
+                trigger_type: "POLL_OPTION".into(),
+                ext_ref: "777:MA==".into(),
+                is_active: true,
+                status: "EN_ATTENTE".into(),
+            },
+        )
+        .await
+        .unwrap();
+        insert_workflow_step(
+            pool,
+            &WorkflowStepRow {
+                id: "step-1".into(),
+                workflow_id: "wf-1".into(),
+                step_order: 1,
+                action_type: "SEND_MESSAGE".into(),
+                config_payload: "{}".into(),
+            },
+        )
+        .await
+        .unwrap();
+        insert_user(pool, 42, t0).await.unwrap();
+        insert_subscription(
+            pool,
+            &SubscriptionRow {
+                id: "sub-1".into(),
+                user_id: 42,
+                workflow_id: "wf-1".into(),
+                status: "ACTIVE".into(),
+                created_at: t0,
+            },
+        )
+        .await
+        .unwrap();
+        insert_delivery(
+            pool,
+            &DeliveryRow {
+                id: "del-1".into(),
+                user_id: 42,
+                trigger_id: "trig-1".into(),
+                subscription_id: "sub-1".into(),
+                step_id: "step-1".into(),
+                mode: "IMMEDIATE".into(),
+                status: "PENDING".into(),
+                chat_id: Some("42".into()),
+                run_id: None,
+                external_message_id: None,
+                scheduled_for: Some(t0),
+                sent_at: None,
+                attempts: 0,
+                last_error: None,
+                created_at: t0,
+                updated_at: t0,
+            },
+        )
+        .await
+        .unwrap();
+        insert_execution_task(
+            pool,
+            &ExecutionTaskRow {
+                id: "task-1".into(),
+                subscription_id: "sub-1".into(),
+                step_id: "step-1".into(),
+                run_at: t0,
+                status: "PENDING".into(),
+                attempts: 0,
+                external_id: None,
+                delivery_id: Some("del-1".into()),
+                created_at: t0,
+                updated_at: t0,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn claim_and_task_delivery_transitions_are_conditional() {
+        let (pool, path) = test_pool().await;
+        seed_runtime_rows(&pool).await;
+        let now = TimestampMillis(1_792_710_317_916);
+        let stale = TimestampMillis(now.0 - 5 * 60 * 1000);
+
+        // Réclamation atomique : un seul gagnant tant que la tâche est fraîche.
+        assert_eq!(
+            claim_execution_task(&pool, "task-1", now, stale)
+                .await
+                .unwrap(),
+            ClaimOutcome::Claimed
+        );
+        assert_eq!(
+            claim_execution_task(&pool, "task-1", now, stale)
+                .await
+                .unwrap(),
+            ClaimOutcome::NotClaimed
+        );
+        let task = get_execution_task(&pool, "task-1").await.unwrap().unwrap();
+        assert_eq!(task.status, "PROCESSING");
+        assert_eq!(task.attempts, 1);
+
+        // Tâche PROCESSING périmée : réclamable à nouveau.
+        let later = TimestampMillis(now.0 + 6 * 60 * 1000);
+        let stale_later = TimestampMillis(later.0 - 5 * 60 * 1000);
+        assert_eq!(
+            claim_execution_task(&pool, "task-1", later, stale_later)
+                .await
+                .unwrap(),
+            ClaimOutcome::ReclaimedStale
+        );
+        assert_eq!(
+            get_execution_task(&pool, "task-1")
+                .await
+                .unwrap()
+                .unwrap()
+                .attempts,
+            2
+        );
+
+        // list_due_task_ids : la tâche PROCESSING fraîche n'est pas due.
+        assert!(
+            list_due_task_ids(&pool, now, stale, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // Une tâche PENDING échue est due, avec tri et limite.
+        update_execution_task_status(&pool, "task-1", "PENDING", 2, now)
+            .await
+            .unwrap();
+        assert_eq!(
+            list_due_task_ids(&pool, now, stale, 10).await.unwrap(),
+            vec!["task-1".to_owned()]
+        );
+        assert!(
+            list_due_task_ids(&pool, TimestampMillis(now.0 - 1), stale, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // start_delivery_sending : une seule transition PENDING → SENDING.
+        assert!(
+            start_delivery_sending(&pool, "del-1", 1, now, false)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !start_delivery_sending(&pool, "del-1", 1, now, false)
+                .await
+                .unwrap()
+        );
+        // Reprise d'une tâche abandonnée : un envoi resté SENDING est accepté.
+        assert!(
+            start_delivery_sending(&pool, "del-1", 2, now, true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            get_delivery(&pool, "del-1").await.unwrap().unwrap().status,
+            "SENDING"
+        );
+
+        // Replanification (FloodWait / backoff) puis échec définitif.
+        reschedule_task_and_delivery(
+            &pool,
+            "task-1",
+            later,
+            1,
+            "del-1",
+            "PENDING",
+            1,
+            Some("flood_wait"),
+            now,
+        )
+        .await
+        .unwrap();
+        let task = get_execution_task(&pool, "task-1").await.unwrap().unwrap();
+        assert_eq!(task.status, "PENDING");
+        assert_eq!(task.run_at, later);
+        assert_eq!(task.attempts, 1);
+        let delivery = get_delivery(&pool, "del-1").await.unwrap().unwrap();
+        assert_eq!(delivery.status, "PENDING");
+        assert_eq!(delivery.last_error.as_deref(), Some("flood_wait"));
+
+        finish_task_and_delivery(
+            &pool,
+            "task-1",
+            "FAILED",
+            "del-1",
+            "FAILED",
+            3,
+            Some("user_deactivated"),
+            later,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            get_execution_task(&pool, "task-1")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "FAILED"
+        );
+        let delivery = get_delivery(&pool, "del-1").await.unwrap().unwrap();
+        assert_eq!(delivery.status, "FAILED");
+        assert_eq!(delivery.attempts, 3);
+        assert_eq!(delivery.last_error.as_deref(), Some("user_deactivated"));
+
+        pool.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn stage_deliveries_clears_pointers_and_deletes_workflow_data() {
+        let (pool, path) = test_pool().await;
+        seed_runtime_rows(&pool).await;
+        let now = TimestampMillis(1_792_710_317_916);
+        insert_user(&pool, 43, now).await.unwrap();
+        update_current_reminder_ref(&pool, 42, Some("777:MA=="), now)
+            .await
+            .unwrap();
+        update_current_poll_ref(&pool, 43, Some("777:MA=="), now)
+            .await
+            .unwrap();
+
+        let delivery = DeliveryRow {
+            id: "del-staged".into(),
+            user_id: 43,
+            trigger_id: "trig-1".into(),
+            subscription_id: "sub-1".into(),
+            step_id: "step-1".into(),
+            mode: "SCHEDULED".into(),
+            status: "SCHEDULED".into(),
+            chat_id: Some("43".into()),
+            run_id: None,
+            external_message_id: None,
+            scheduled_for: Some(now),
+            sent_at: None,
+            attempts: 0,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let task = ExecutionTaskRow {
+            id: "task-staged".into(),
+            subscription_id: "sub-1".into(),
+            step_id: "step-1".into(),
+            run_at: now,
+            status: "PENDING".into(),
+            attempts: 0,
+            external_id: None,
+            delivery_id: Some("del-staged".into()),
+            created_at: now,
+            updated_at: now,
+        };
+        stage_deliveries(
+            &pool,
+            &[(delivery, task)],
+            Some(("step-1", r#"{"send":true}"#)),
+            Some((42, now)),
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            get_workflow_step(&pool, "step-1")
+                .await
+                .unwrap()
+                .unwrap()
+                .config_payload,
+            r#"{"send":true}"#
+        );
+        assert_eq!(
+            get_user(&pool, 42)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_immediate_send_at,
+            Some(now)
+        );
+        assert_eq!(
+            get_delivery(&pool, "del-staged")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "SCHEDULED"
+        );
+
+        // Les deux pointeurs pointant sur ext_ref sont effacés.
+        assert_eq!(
+            clear_pointers_for_ref(&pool, "777:MA==", now)
+                .await
+                .unwrap(),
+            2
+        );
+        assert!(
+            get_user(&pool, 42)
+                .await
+                .unwrap()
+                .unwrap()
+                .current_reminder_ref
+                .is_none()
+        );
+        assert!(
+            get_user(&pool, 43)
+                .await
+                .unwrap()
+                .unwrap()
+                .current_poll_ref
+                .is_none()
+        );
+        assert_eq!(
+            clear_pointers_for_ref(&pool, "777:MA==", now)
+                .await
+                .unwrap(),
+            0
+        );
+
+        // Suppression complète.
+        delete_workflow_data(&pool, "wf-1").await.unwrap();
+        assert!(get_workflow(&pool, "wf-1").await.unwrap().is_none());
+        assert!(get_trigger(&pool, "trig-1").await.unwrap().is_none());
+        assert!(get_delivery(&pool, "del-1").await.unwrap().is_none());
+        assert!(get_execution_task(&pool, "task-1").await.unwrap().is_none());
+        assert!(get_user(&pool, 42).await.unwrap().is_some());
+
         pool.close().await;
         let _ = std::fs::remove_file(&path);
     }

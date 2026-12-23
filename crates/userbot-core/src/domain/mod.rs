@@ -160,7 +160,7 @@ pub struct SentMessage {
     pub id: MessageId,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum TelegramError {
     #[error("client Telegram non connecté")]
     Disconnected,
@@ -174,8 +174,100 @@ pub enum TelegramError {
     ChannelPrivate,
     #[error("le chat n'est pas un supergroupe ou un canal")]
     UnsupportedChat,
+    #[error("écriture refusée (confidentialité ou permissions du chat)")]
+    WriteForbidden,
+    #[error("chat interdit ou banni")]
+    ChatForbidden,
+    #[error("compte utilisateur désactivé")]
+    UserDeactivated,
+    #[error("identifiant de destinataire invalide")]
+    PeerInvalid,
+    #[error("message ou sondage introuvable")]
+    MessageNotFound,
     #[error("entrée invalide : {0}")]
     InvalidInput(String),
     #[error("erreur Telegram : {0}")]
     Unavailable(String),
+}
+
+impl TelegramError {
+    /// Vrai si une nouvelle tentative peut réussir plus tard (réseau, flood, indispo).
+    ///
+    /// Les erreurs de compte, de droits ou d'identifiant sont définitives : inutile de
+    /// réessayer, l'envoi doit passer `FAILED` immédiatement.
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            Self::FloodWait { .. } | Self::Unavailable(_) | Self::Disconnected
+        )
+    }
+
+    /// Code stable (journalisé et stocké dans `deliveries.last_error`).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Disconnected => "disconnected",
+            Self::NotAuthorized => "not_authorized",
+            Self::FloodWait { .. } => "flood_wait",
+            Self::AdminRequired => "admin_required",
+            Self::ChannelPrivate => "channel_private",
+            Self::UnsupportedChat => "unsupported_chat",
+            Self::WriteForbidden => "write_forbidden",
+            Self::ChatForbidden => "chat_forbidden",
+            Self::UserDeactivated => "user_deactivated",
+            Self::PeerInvalid => "peer_invalid",
+            Self::MessageNotFound => "message_not_found",
+            Self::InvalidInput(_) => "invalid_input",
+            Self::Unavailable(_) => "unavailable",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_telegram_errors_as_transient_or_permanent() {
+        for transient in [
+            TelegramError::FloodWait { seconds: 3 },
+            TelegramError::Unavailable("réseau".into()),
+            TelegramError::Disconnected,
+        ] {
+            assert!(transient.is_transient(), "{transient:?}");
+        }
+        for permanent in [
+            TelegramError::NotAuthorized,
+            TelegramError::AdminRequired,
+            TelegramError::ChannelPrivate,
+            TelegramError::UnsupportedChat,
+            TelegramError::WriteForbidden,
+            TelegramError::ChatForbidden,
+            TelegramError::UserDeactivated,
+            TelegramError::PeerInvalid,
+            TelegramError::MessageNotFound,
+            TelegramError::InvalidInput("option".into()),
+        ] {
+            assert!(!permanent.is_transient(), "{permanent:?}");
+        }
+    }
+
+    #[test]
+    fn exposes_stable_error_codes() {
+        assert_eq!(TelegramError::Disconnected.code(), "disconnected");
+        assert_eq!(TelegramError::NotAuthorized.code(), "not_authorized");
+        assert_eq!(TelegramError::FloodWait { seconds: 1 }.code(), "flood_wait");
+        assert_eq!(TelegramError::AdminRequired.code(), "admin_required");
+        assert_eq!(TelegramError::ChannelPrivate.code(), "channel_private");
+        assert_eq!(TelegramError::UnsupportedChat.code(), "unsupported_chat");
+        assert_eq!(TelegramError::WriteForbidden.code(), "write_forbidden");
+        assert_eq!(TelegramError::ChatForbidden.code(), "chat_forbidden");
+        assert_eq!(TelegramError::UserDeactivated.code(), "user_deactivated");
+        assert_eq!(TelegramError::PeerInvalid.code(), "peer_invalid");
+        assert_eq!(TelegramError::MessageNotFound.code(), "message_not_found");
+        assert_eq!(
+            TelegramError::InvalidInput("x".into()).code(),
+            "invalid_input"
+        );
+        assert_eq!(TelegramError::Unavailable("x".into()).code(), "unavailable");
+    }
 }

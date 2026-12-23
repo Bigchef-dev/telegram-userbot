@@ -1,5 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+pub mod clock;
 pub mod commands;
 pub mod config;
 pub mod db;
@@ -12,7 +13,7 @@ pub mod services;
 pub mod telegram;
 pub mod time;
 
-#[cfg(test)]
-mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 pub use error::CoreError;

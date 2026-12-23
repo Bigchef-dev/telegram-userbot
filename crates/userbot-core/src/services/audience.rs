@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use crate::clock::Clock;
 use crate::db::models::SubscriptionRow;
 use crate::db::repos;
 use crate::domain::status::{delivery, subscription};
 use crate::domain::{Profile, TelegramUserId};
 use crate::error::CoreError;
 use crate::telegram::TelegramGateway;
-use crate::time::TimestampMillis;
 
 /// Destinataire d'un envoi : l'abonnement et l'utilisateur Telegram visé.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,11 +59,20 @@ fn non_empty(value: &Option<String>) -> Option<String> {
 pub struct PollAudienceService {
     pool: SqlitePool,
     telegram: Arc<dyn TelegramGateway>,
+    clock: Clock,
 }
 
 impl PollAudienceService {
-    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>) -> Self {
-        Self { pool, telegram }
+    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>, clock: Clock) -> Self {
+        Self {
+            pool,
+            telegram,
+            clock,
+        }
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     /// Point d'entrée unique pour rattacher un utilisateur à un rappel : crée l'utilisateur
@@ -74,7 +83,7 @@ impl PollAudienceService {
         workflow_id: &str,
         options: EnsureSubscriberOptions,
     ) -> Result<SubscriberOutcome, CoreError> {
-        let now = TimestampMillis::now();
+        let now = self.clock.now();
         repos::upsert_user(
             &self.pool,
             user_id.0,
@@ -183,7 +192,7 @@ impl PollAudienceService {
                             username.as_deref(),
                             display_name.as_deref(),
                             None,
-                            TimestampMillis::now(),
+                            self.clock.now(),
                         )
                         .await?;
                     }
@@ -226,7 +235,7 @@ impl PollAudienceService {
                 delivery::DONE_UNSUBSCRIBED,
                 latest.attempts,
                 latest.last_error.as_deref(),
-                TimestampMillis::now(),
+                self.clock.now(),
             )
             .await?;
         }
@@ -297,13 +306,8 @@ impl PollAudienceService {
             return Ok(0);
         }
         let ids: Vec<String> = active.into_iter().map(|delivery| delivery.id).collect();
-        repos::cancel_deliveries_and_tasks(
-            &self.pool,
-            &ids,
-            delivery_status,
-            TimestampMillis::now(),
-        )
-        .await
+        repos::cancel_deliveries_and_tasks(&self.pool, &ids, delivery_status, self.clock.now())
+            .await
     }
 
     /// Annule les envois actifs de tous les abonnés d'un rappel.
@@ -332,7 +336,7 @@ impl PollAudienceService {
         workflow_id: &str,
         ext_ref: &str,
     ) -> Result<(), CoreError> {
-        let now = TimestampMillis::now();
+        let now = self.clock.now();
         repos::clear_pointers_for_ref(&self.pool, ext_ref, now).await?;
         repos::delete_workflow_data(&self.pool, workflow_id).await
     }
@@ -348,6 +352,7 @@ mod tests {
     };
     use crate::domain::status::{delivery, trigger_type};
     use crate::test_support::{FakeTelegramGateway, TestDb};
+    use crate::time::TimestampMillis;
 
     async fn seed_workflow(db: &TestDb) {
         insert_workflow(&db.pool, "wf-1", "Rappel - Oui", true)
@@ -442,7 +447,11 @@ mod tests {
     }
 
     fn service(db: &TestDb, gateway: Arc<dyn TelegramGateway>) -> PollAudienceService {
-        PollAudienceService::new(db.pool.clone(), gateway)
+        PollAudienceService::new(
+            db.pool.clone(),
+            gateway,
+            Clock::fixed(TimestampMillis(1_792_710_317_916)),
+        )
     }
 
     async fn subscription_status(db: &TestDb, id: &str) -> Option<String> {

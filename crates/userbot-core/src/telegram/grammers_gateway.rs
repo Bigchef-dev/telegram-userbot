@@ -53,7 +53,7 @@ pub fn chat_id_from_peer_id(peer_id: PeerId) -> ChatId {
 fn map_invocation_error(error: InvocationError) -> TelegramError {
     match error {
         InvocationError::Rpc(rpc) => {
-            if rpc.is("FLOOD_WAIT") {
+            if rpc.is("FLOOD_WAIT") || rpc.is("FLOOD_PREMIUM_WAIT") {
                 TelegramError::FloodWait {
                     seconds: rpc.value.unwrap_or(1),
                 }
@@ -61,6 +61,39 @@ fn map_invocation_error(error: InvocationError) -> TelegramError {
                 TelegramError::AdminRequired
             } else if rpc.is("CHANNEL_PRIVATE") || rpc.is("CHANNEL_INVALID") {
                 TelegramError::ChannelPrivate
+            } else if rpc.is("CHAT_WRITE_FORBIDDEN")
+                || rpc.is("USER_PRIVACY_RESTRICTED")
+                || rpc.is("CHAT_SEND_PLAIN_FORBIDDEN")
+                || rpc.is("CHAT_RESTRICTED")
+                || rpc.is("CHAT_SEND_MEDIA_FORBIDDEN")
+                || rpc.is("USER_IS_BLOCKED")
+            {
+                TelegramError::WriteForbidden
+            } else if rpc.is("CHAT_FORBIDDEN")
+                || rpc.is("CHANNEL_BANNED")
+                || rpc.is("CHAT_ID_INVALID")
+            {
+                TelegramError::ChatForbidden
+            } else if rpc.is("USER_DEACTIVATED_BAN")
+                || rpc.is("USER_DEACTIVATED")
+                || rpc.is("INPUT_USER_DEACTIVATED")
+            {
+                TelegramError::UserDeactivated
+            } else if rpc.is("PEER_ID_INVALID")
+                || rpc.is("USER_ID_INVALID")
+                || rpc.is("INPUT_PEER_INVALID")
+            {
+                TelegramError::PeerInvalid
+            } else if rpc.is("MSG_ID_INVALID")
+                || rpc.is("MESSAGE_ID_INVALID")
+                || rpc.is("POLL_ID_INVALID")
+            {
+                TelegramError::MessageNotFound
+            } else if rpc.is("AUTH_KEY_UNREGISTERED")
+                || rpc.is("AUTH_KEY_INVALID")
+                || rpc.is("SESSION_REVOKED")
+            {
+                TelegramError::NotAuthorized
             } else {
                 TelegramError::Unavailable(format!("{} (code {})", rpc.name, rpc.code))
             }
@@ -650,5 +683,107 @@ impl TelegramGateway for GrammersGateway {
         } else {
             Some(format!("https://t.me/c/{}/{}", channel.id, message_id.0))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grammers_client::sender::RpcError;
+
+    fn rpc(message: &str) -> InvocationError {
+        InvocationError::Rpc(RpcError::from(tl::types::RpcError {
+            error_code: 400,
+            error_message: message.to_owned(),
+        }))
+    }
+
+    #[test]
+    fn maps_rpc_errors_to_typed_variants() {
+        assert!(matches!(
+            map_invocation_error(rpc("FLOOD_WAIT_31")),
+            TelegramError::FloodWait { seconds: 31 }
+        ));
+        assert!(matches!(
+            map_invocation_error(rpc("CHAT_ADMIN_REQUIRED")),
+            TelegramError::AdminRequired
+        ));
+        assert!(matches!(
+            map_invocation_error(rpc("CHANNEL_PRIVATE")),
+            TelegramError::ChannelPrivate
+        ));
+        assert!(matches!(
+            map_invocation_error(rpc("CHANNEL_INVALID")),
+            TelegramError::ChannelPrivate
+        ));
+        for name in [
+            "CHAT_WRITE_FORBIDDEN",
+            "USER_PRIVACY_RESTRICTED",
+            "CHAT_SEND_PLAIN_FORBIDDEN",
+            "CHAT_RESTRICTED",
+            "USER_IS_BLOCKED",
+        ] {
+            assert!(
+                matches!(
+                    map_invocation_error(rpc(name)),
+                    TelegramError::WriteForbidden
+                ),
+                "{name}"
+            );
+        }
+        for name in ["CHAT_FORBIDDEN", "CHANNEL_BANNED", "CHAT_ID_INVALID"] {
+            assert!(
+                matches!(
+                    map_invocation_error(rpc(name)),
+                    TelegramError::ChatForbidden
+                ),
+                "{name}"
+            );
+        }
+        for name in [
+            "USER_DEACTIVATED_BAN",
+            "USER_DEACTIVATED",
+            "INPUT_USER_DEACTIVATED",
+        ] {
+            assert!(
+                matches!(
+                    map_invocation_error(rpc(name)),
+                    TelegramError::UserDeactivated
+                ),
+                "{name}"
+            );
+        }
+        for name in ["PEER_ID_INVALID", "USER_ID_INVALID", "INPUT_PEER_INVALID"] {
+            assert!(
+                matches!(map_invocation_error(rpc(name)), TelegramError::PeerInvalid),
+                "{name}"
+            );
+        }
+        for name in ["MSG_ID_INVALID", "MESSAGE_ID_INVALID", "POLL_ID_INVALID"] {
+            assert!(
+                matches!(
+                    map_invocation_error(rpc(name)),
+                    TelegramError::MessageNotFound
+                ),
+                "{name}"
+            );
+        }
+        for name in [
+            "AUTH_KEY_UNREGISTERED",
+            "AUTH_KEY_INVALID",
+            "SESSION_REVOKED",
+        ] {
+            assert!(
+                matches!(
+                    map_invocation_error(rpc(name)),
+                    TelegramError::NotAuthorized
+                ),
+                "{name}"
+            );
+        }
+        assert!(matches!(
+            map_invocation_error(rpc("SOMETHING_ELSE")),
+            TelegramError::Unavailable(_)
+        ));
     }
 }

@@ -178,9 +178,23 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 - [ ] Suppression des messages programmés Telegram et réconciliation des envois
       `SCHEDULED` : non portés (le scheduling natif est abandonné, les envois planifiés
       sont des tâches `PENDING` exécutées par l’ordonnanceur).
-- [ ] Schedulers avec garde de non-réentrance et `CancellationToken` pour tous les sleeps
-      (synchro des votants : boucle non réentrante ajoutée au listener POC ; ordonnanceur
-      d’exécution des tâches et runtime headless restent à faire).
+- [x] Ordonnanceurs `ExecutionScheduler` / `PollSyncScheduler` : tick immédiat puis
+      périodique, garde de non-réentrance, arrêt coopératif (`watch`), branchés dans le
+      listener POC (`EXECUTION_POLL_INTERVAL_MS`, `POLL_SYNC_INTERVAL_MS`).
+- [x] Repli « planifié à l’heure → déclenché » : une tâche due est exécutée par le tick ;
+      une tâche `PROCESSING` abandonnée (> 5 min) est reprise, y compris quand sa
+      livraison est restée `SENDING` (`ClaimOutcome::ReclaimedStale`).
+- [x] Horloge injectable `clock::Clock` (system / fixed / set / advance) dans les services
+      et ordonnanceurs : tests temporels déterministes.
+- [x] Erreurs Telegram classées : `is_transient()` / `code()` ; permanent → `FAILED`
+      immédiat sans retry avec `lastError` normalisé (`write_forbidden`,
+      `user_deactivated`, `peer_invalid`, `message_not_found`, `admin_required`,
+      `channel_private`, `unsupported_chat`, …) ; transitoire → backoff.
+- [x] Tests : 133 unitaires, 15 scénarios d’intégration in-process (`tests/scenarios.rs`),
+      4 tests live opt-in (`tests/live.rs`, `#[ignore]`), couverture CI `cargo-llvm-cov`
+      avec seuil bloquant à 80 % (mesurée à 86,1 %).
+- [ ] Runtime headless (contrôleur, signaux, arrêt propre) et ordonnanceur au niveau du
+      binaire mobile (le POC porte déjà les boucles).
 - [ ] Export CSV : contenu et format identiques, sortie fichier/bytes.
 - [ ] Tests unitaires avec `FakeTelegramGateway` couvrant les cas limites.
 

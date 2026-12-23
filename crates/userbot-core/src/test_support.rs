@@ -1,10 +1,10 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Helpers de test partagés par les tests unitaires du crate.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use sqlx::SqlitePool;
@@ -45,12 +45,15 @@ pub struct FakeTelegramGateway {
     self_id: Option<TelegramUserId>,
     poll: Mutex<Option<PollSnapshot>>,
     poll_voters: Mutex<Option<PollVoters>>,
+    poll_voters_error: Mutex<Option<TelegramError>>,
     audience: Mutex<ChatAudience>,
     profile: Mutex<Option<Profile>>,
     link: Mutex<Option<String>>,
     sent_messages: Mutex<Vec<SendMessageRequest>>,
     sent_files: Mutex<Vec<SendFileRequest>>,
     send_errors: Mutex<VecDeque<TelegramError>>,
+    send_attempts: AtomicUsize,
+    send_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     next_message_id: AtomicI32,
 }
 
@@ -62,6 +65,7 @@ impl FakeTelegramGateway {
             self_id: None,
             poll: Mutex::new(None),
             poll_voters: Mutex::new(None),
+            poll_voters_error: Mutex::new(None),
             audience: Mutex::new(ChatAudience {
                 members: HashMap::new(),
                 complete: true,
@@ -72,6 +76,8 @@ impl FakeTelegramGateway {
             sent_messages: Mutex::new(Vec::new()),
             sent_files: Mutex::new(Vec::new()),
             send_errors: Mutex::new(VecDeque::new()),
+            send_attempts: AtomicUsize::new(0),
+            send_gate: Mutex::new(None),
             next_message_id: AtomicI32::new(1),
         }
     }
@@ -86,6 +92,12 @@ impl FakeTelegramGateway {
         self
     }
 
+    /// Fait échouer `get_poll_voters` / `get_poll_voters_all` avec cette erreur.
+    pub fn with_poll_voters_error(self, error: TelegramError) -> Self {
+        *self.poll_voters_error.lock().unwrap() = Some(error);
+        self
+    }
+
     pub fn with_self_id(self, self_id: TelegramUserId) -> Self {
         Self {
             self_id: Some(self_id),
@@ -96,6 +108,42 @@ impl FakeTelegramGateway {
     pub fn with_profile(self, profile: Profile) -> Self {
         *self.profile.lock().unwrap() = Some(profile);
         self
+    }
+
+    /// Remplace les votants renvoyés par `get_poll_voters` (`None` = indisponibles).
+    pub fn set_poll_voters(&self, voters: Option<PollVoters>) {
+        *self.poll_voters.lock().unwrap() = voters;
+    }
+
+    /// Remplace l'erreur renvoyée par `get_poll_voters` (`None` = pas d'erreur).
+    pub fn set_poll_voters_error(&self, error: Option<TelegramError>) {
+        *self.poll_voters_error.lock().unwrap() = error;
+    }
+
+    /// Ajoute des erreurs d'envoi à la file (consommées dans l'ordre).
+    pub fn push_send_errors(&self, errors: Vec<TelegramError>) {
+        self.send_errors.lock().unwrap().extend(errors);
+    }
+
+    /// Remplace le sondage renvoyé par `get_poll_message`.
+    pub fn set_poll(&self, poll: Option<PollSnapshot>) {
+        *self.poll.lock().unwrap() = poll;
+    }
+
+    /// Bloque chaque `send_message` jusqu'à `Notify::notify_one` (tests de concurrence).
+    pub fn with_send_gate(self, gate: Arc<tokio::sync::Notify>) -> Self {
+        self.set_send_gate(Some(gate));
+        self
+    }
+
+    /// Installe ou retire la porte bloquante des envois.
+    pub fn set_send_gate(&self, gate: Option<Arc<tokio::sync::Notify>>) {
+        *self.send_gate.lock().unwrap() = gate;
+    }
+
+    /// Nombre d'appels à `send_message`, tentatives en échec comprises.
+    pub fn send_attempts(&self) -> usize {
+        self.send_attempts.load(Ordering::SeqCst)
     }
 
     /// Fait échouer les prochains envois dans l'ordre fourni.
@@ -149,6 +197,11 @@ impl TelegramGateway for FakeTelegramGateway {
         &self,
         request: SendMessageRequest,
     ) -> Result<SentMessage, TelegramError> {
+        self.send_attempts.fetch_add(1, Ordering::SeqCst);
+        let gate = self.send_gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         if let Some(error) = self.send_errors.lock().unwrap().pop_front() {
             return Err(error);
         }
@@ -177,6 +230,9 @@ impl TelegramGateway for FakeTelegramGateway {
         _message_id: MessageId,
         _option: OptionBytes,
     ) -> Result<Option<PollVoters>, TelegramError> {
+        if let Some(error) = self.poll_voters_error.lock().unwrap().clone() {
+            return Err(error);
+        }
         Ok(self.poll_voters.lock().unwrap().clone())
     }
 
@@ -186,6 +242,9 @@ impl TelegramGateway for FakeTelegramGateway {
         _message_id: MessageId,
         _options: &[OptionBytes],
     ) -> Result<Option<PollVoters>, TelegramError> {
+        if let Some(error) = self.poll_voters_error.lock().unwrap().clone() {
+            return Err(error);
+        }
         Ok(self.poll_voters.lock().unwrap().clone())
     }
 

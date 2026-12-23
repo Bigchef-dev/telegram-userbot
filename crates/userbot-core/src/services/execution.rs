@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sqlx::SqlitePool;
 
+use crate::clock::Clock;
 use crate::db::repos;
 use crate::domain::status::{
     MAX_SEND_ATTEMPTS, action_type, delivery, delivery_mode, retry_delay_ms, task,
@@ -84,11 +85,20 @@ enum RunFailure {
 pub struct ExecutionService {
     pool: SqlitePool,
     telegram: Arc<dyn TelegramGateway>,
+    clock: Clock,
 }
 
 impl ExecutionService {
-    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>) -> Self {
-        Self { pool, telegram }
+    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>, clock: Clock) -> Self {
+        Self {
+            pool,
+            telegram,
+            clock,
+        }
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     pub fn pool(&self) -> &SqlitePool {
@@ -101,16 +111,17 @@ impl ExecutionService {
 
     /// Identifiants des tâches à traiter : `PENDING` échues ou `PROCESSING` abandonnées.
     pub async fn find_due_task_ids(&self) -> Result<Vec<String>, CoreError> {
-        let now = TimestampMillis::now();
+        let now = self.clock.now();
         let stale_before = TimestampMillis(now.0 - STALE_PROCESSING_MS);
         repos::list_due_task_ids(&self.pool, now, stale_before, 50).await
     }
 
     /// Exécute une tâche si elle est disponible (réservation atomique).
     pub async fn execute(&self, task_id: &str) -> Result<(), CoreError> {
-        let now = TimestampMillis::now();
+        let now = self.clock.now();
         let stale_before = TimestampMillis(now.0 - STALE_PROCESSING_MS);
-        if !repos::claim_execution_task(&self.pool, task_id, now, stale_before).await? {
+        let claim = repos::claim_execution_task(&self.pool, task_id, now, stale_before).await?;
+        if claim == repos::ClaimOutcome::NotClaimed {
             tracing::debug!(
                 event = "execution.skipped",
                 reason = "already_claimed",
@@ -119,6 +130,7 @@ impl ExecutionService {
             );
             return Ok(());
         }
+        let reclaimed = claim == repos::ClaimOutcome::ReclaimedStale;
 
         let Some(task) = repos::get_execution_task(&self.pool, task_id).await? else {
             tracing::debug!(
@@ -143,7 +155,7 @@ impl ExecutionService {
                 task_id,
                 task::CANCELLED,
                 attempts,
-                TimestampMillis::now(),
+                self.clock.now(),
             )
             .await?;
             return Ok(());
@@ -160,7 +172,7 @@ impl ExecutionService {
                 task_id,
                 task::CANCELLED,
                 attempts,
-                TimestampMillis::now(),
+                self.clock.now(),
             )
             .await?;
             return Ok(());
@@ -187,14 +199,16 @@ impl ExecutionService {
                 status,
                 delivery.attempts,
                 delivery.last_error.as_deref(),
-                TimestampMillis::now(),
+                self.clock.now(),
             )
             .await?;
             return Ok(());
         }
 
-        let started_at = TimestampMillis::now();
-        if !repos::start_delivery_sending(&self.pool, &delivery_id, attempts, started_at).await? {
+        let started_at = self.clock.now();
+        if !repos::start_delivery_sending(&self.pool, &delivery_id, attempts, started_at, reclaimed)
+            .await?
+        {
             tracing::debug!(
                 event = "execution.skipped",
                 reason = "delivery_cancelled",
@@ -207,7 +221,7 @@ impl ExecutionService {
                 task_id,
                 task::CANCELLED,
                 attempts,
-                TimestampMillis::now(),
+                self.clock.now(),
             )
             .await?;
             return Ok(());
@@ -222,7 +236,7 @@ impl ExecutionService {
             None => Err(RunFailure::Permanent("missing_step")),
         };
 
-        let now = TimestampMillis::now();
+        let now = self.clock.now();
         match result {
             Ok(()) => {
                 repos::mark_delivery_done_with_attempts(
@@ -299,8 +313,15 @@ impl ExecutionService {
                 );
             }
             Err(RunFailure::Telegram(error)) => {
-                let message = error.to_string();
-                let will_retry = attempts < MAX_SEND_ATTEMPTS;
+                // Erreur permanente (compte désactivé, écriture refusée, pair invalide…) :
+                // inutile de réessayer, `last_error` reçoit le code stable.
+                let transient = error.is_transient();
+                let message = if transient {
+                    error.to_string()
+                } else {
+                    error.code().to_owned()
+                };
+                let will_retry = transient && attempts < MAX_SEND_ATTEMPTS;
                 tracing::error!(
                     event = "execution.failed",
                     taskId = task_id,
@@ -308,6 +329,7 @@ impl ExecutionService {
                     attempt = attempts,
                     maxAttempts = MAX_SEND_ATTEMPTS,
                     willRetry = will_retry,
+                    code = error.code(),
                     err = %error,
                     "execution.failed"
                 );
@@ -443,6 +465,8 @@ mod tests {
     use crate::domain::{ChatId, TelegramError};
     use crate::test_support::{FakeTelegramGateway, TestDb};
 
+    const T0: TimestampMillis = TimestampMillis(1_792_710_317_916);
+
     struct Fixture {
         db: TestDb,
         delivery_id: String,
@@ -451,7 +475,7 @@ mod tests {
 
     async fn seed(action_type: &str, payload: &str) -> Fixture {
         let db = TestDb::new().await;
-        let now = TimestampMillis::now();
+        let now = T0;
         repos::insert_workflow(&db.pool, "wf-1", "Rappel - Oui", true)
             .await
             .unwrap();
@@ -541,7 +565,11 @@ mod tests {
     }
 
     fn service(db: &TestDb, gateway: Arc<dyn TelegramGateway>) -> ExecutionService {
-        ExecutionService::new(db.pool.clone(), gateway)
+        ExecutionService::new(
+            db.pool.clone(),
+            gateway,
+            Clock::fixed(TimestampMillis(1_792_710_317_916)),
+        )
     }
 
     #[tokio::test]
@@ -601,8 +629,8 @@ mod tests {
                 sent_at: None,
                 attempts: 0,
                 last_error: None,
-                created_at: TimestampMillis::now(),
-                updated_at: TimestampMillis::now(),
+                created_at: T0,
+                updated_at: T0,
             },
         )
         .await
@@ -613,13 +641,13 @@ mod tests {
                 id: "task-group".into(),
                 subscription_id: "sub-1".into(),
                 step_id: "step-1".into(),
-                run_at: TimestampMillis::now(),
+                run_at: T0,
                 status: task::PENDING.into(),
                 attempts: 0,
                 external_id: None,
                 delivery_id: Some("del-group".into()),
-                created_at: TimestampMillis::now(),
-                updated_at: TimestampMillis::now(),
+                created_at: T0,
+                updated_at: T0,
             },
         )
         .await
@@ -677,6 +705,37 @@ mod tests {
         assert_eq!(delivery.status, delivery::FAILED);
         assert_eq!(delivery.last_error.as_deref(), Some("incomplete_payload"));
         fixture.db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn fails_immediately_on_permanent_telegram_error() {
+        for (error, code) in [
+            (TelegramError::WriteForbidden, "write_forbidden"),
+            (TelegramError::UserDeactivated, "user_deactivated"),
+            (TelegramError::PeerInvalid, "peer_invalid"),
+            (TelegramError::ChatForbidden, "chat_forbidden"),
+        ] {
+            let fixture = seed("SEND_MESSAGE", r#"{"send":true,"text":"Bonjour"}"#).await;
+            let gateway = Arc::new(FakeTelegramGateway::new().with_send_errors(vec![error]));
+            let execution = service(&fixture.db, gateway.clone());
+            execution.execute(&fixture.task_id).await.unwrap();
+
+            // Aucun retry : la tâche et l'envoi sont terminés dès le premier essai.
+            assert_eq!(gateway.send_attempts(), 1, "{code}");
+            let task = repos::get_execution_task(&fixture.db.pool, &fixture.task_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(task.status, task::FAILED, "{code}");
+            assert_eq!(task.attempts, 1, "{code}");
+            let delivery = repos::get_delivery(&fixture.db.pool, &fixture.delivery_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(delivery.status, delivery::FAILED, "{code}");
+            assert_eq!(delivery.last_error.as_deref(), Some(code), "{code}");
+            fixture.db.cleanup().await;
+        }
     }
 
     #[tokio::test]
@@ -741,7 +800,7 @@ mod tests {
             .unwrap();
         assert_eq!(task.status, task::PENDING);
         assert_eq!(task.attempts, 0);
-        assert!(task.run_at.0 > TimestampMillis::now().0);
+        assert!(task.run_at.0 > T0.0);
         let delivery = repos::get_delivery(&fixture.db.pool, &fixture.delivery_id)
             .await
             .unwrap()
@@ -839,5 +898,59 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, TelegramError::Unavailable(message) if message == "b"));
+    }
+    #[tokio::test]
+    async fn cancels_task_without_delivery_and_unsubscribed_delivery() {
+        let fixture = seed("SEND_MESSAGE", r#"{"send":true,"text":"Bonjour"}"#).await;
+        repos::insert_execution_task(
+            &fixture.db.pool,
+            &ExecutionTaskRow {
+                id: "task-orphan".into(),
+                subscription_id: "sub-1".into(),
+                step_id: "step-1".into(),
+                run_at: T0,
+                status: task::PENDING.into(),
+                attempts: 0,
+                external_id: None,
+                delivery_id: None,
+                created_at: T0,
+                updated_at: T0,
+            },
+        )
+        .await
+        .unwrap();
+        repos::update_delivery_status(
+            &fixture.db.pool,
+            &fixture.delivery_id,
+            delivery::UNSUBSCRIBED,
+            0,
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+
+        let gateway = Arc::new(FakeTelegramGateway::new());
+        let execution = service(&fixture.db, gateway.clone());
+        execution.execute("task-orphan").await.unwrap();
+        execution.execute(&fixture.task_id).await.unwrap();
+
+        assert!(gateway.sent_messages().is_empty());
+        let orphan = repos::get_execution_task(&fixture.db.pool, "task-orphan")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(orphan.status, task::CANCELLED);
+        let task = repos::get_execution_task(&fixture.db.pool, &fixture.task_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(task.status, task::CANCELLED);
+        let delivery = repos::get_delivery(&fixture.db.pool, &fixture.delivery_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(delivery.status, delivery::UNSUBSCRIBED);
+        fixture.db.cleanup().await;
     }
 }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use crate::clock::Clock;
 use crate::commands::CommandContext;
 use crate::commands::reply::{CommandReply, TextBuilder};
 use crate::db::models::{
@@ -73,30 +74,50 @@ pub struct ReminderService {
     telegram: Arc<dyn TelegramGateway>,
     audience: Arc<PollAudienceService>,
     execution: Arc<ExecutionService>,
-    clock: ScheduleClock,
+    clock: Clock,
+    schedule: ScheduleClock,
 }
 
 impl ReminderService {
-    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>, clock: ScheduleClock) -> Self {
-        let audience = Arc::new(PollAudienceService::new(pool.clone(), telegram.clone()));
-        let execution = Arc::new(ExecutionService::new(pool.clone(), telegram.clone()));
+    pub fn new(
+        pool: SqlitePool,
+        telegram: Arc<dyn TelegramGateway>,
+        clock: Clock,
+        schedule: ScheduleClock,
+    ) -> Self {
+        let audience = Arc::new(PollAudienceService::new(
+            pool.clone(),
+            telegram.clone(),
+            clock.clone(),
+        ));
+        let execution = Arc::new(ExecutionService::new(
+            pool.clone(),
+            telegram.clone(),
+            clock.clone(),
+        ));
         Self {
             pool,
             telegram,
             audience,
             execution,
             clock,
+            schedule,
         }
     }
 
-    /// Fuseau et formatage des dates de planification.
-    pub fn clock(&self) -> &ScheduleClock {
+    /// Horloge des services (instant courant).
+    pub fn clock(&self) -> &Clock {
         &self.clock
+    }
+
+    /// Fuseau et formatage des dates de planification.
+    pub fn schedule_clock(&self) -> &ScheduleClock {
+        &self.schedule
     }
 
     /// Interprète une saisie de date (`.rappel planifier`) dans le fuseau configuré.
     pub fn parse_schedule(&self, input: &str) -> Result<TimestampMillis, ScheduleError> {
-        self.clock.parse(input, TimestampMillis::now())
+        self.schedule.parse(input, self.clock.now())
     }
 
     pub fn pool(&self) -> &SqlitePool {
@@ -458,7 +479,7 @@ impl ReminderService {
             if let Some(profile) = profile {
                 display_name = profile.display_name.or(display_name);
                 username = profile.username.or(username);
-                let now = TimestampMillis::now();
+                let now = self.clock.now();
                 if repos::update_user_profile(
                     &self.pool,
                     user_id,
@@ -565,8 +586,7 @@ impl ReminderService {
         self.audience
             .cancel_workflow_active(&context.workflow.id, delivery::CANCELLED)
             .await?;
-        repos::update_current_reminder_ref(&self.pool, user_id.0, None, TimestampMillis::now())
-            .await?;
+        repos::update_current_reminder_ref(&self.pool, user_id.0, None, self.clock.now()).await?;
         tracing::info!(
             event = "reminder.forgotten",
             userId = user_id.0,
@@ -584,7 +604,7 @@ impl ReminderService {
         let Some(trigger) =
             repos::find_trigger(&self.pool, trigger_type::POLL_OPTION, &ref_value).await?
         else {
-            repos::update_current_reminder_ref(&self.pool, user_id.0, None, TimestampMillis::now())
+            repos::update_current_reminder_ref(&self.pool, user_id.0, None, self.clock.now())
                 .await?;
             return Ok("Le rappel courant n’existe plus.".to_owned());
         };
@@ -635,7 +655,7 @@ impl ReminderService {
         if let Some(user) = repos::get_user(&self.pool, user_id.0).await?
             && user.current_reminder_ref.as_deref() == Some(target.ext_ref.as_str())
         {
-            repos::update_current_reminder_ref(&self.pool, user_id.0, None, TimestampMillis::now())
+            repos::update_current_reminder_ref(&self.pool, user_id.0, None, self.clock.now())
                 .await?;
         }
 
@@ -683,7 +703,7 @@ impl ReminderService {
             .cancel_workflow_active(&context.workflow.id, delivery::CANCELLED)
             .await?;
 
-        let now = TimestampMillis::now();
+        let now = self.clock.now();
         let mut payload = context.payload.clone();
         payload.send = true;
         payload.scheduled_message_id = None;
@@ -729,7 +749,7 @@ impl ReminderService {
         user_id: TelegramUserId,
         run_at: TimestampMillis,
     ) -> Result<String, CoreError> {
-        let now = TimestampMillis::now();
+        let now = self.clock.now();
         if run_at.0 < now.0 + 60_000 {
             return Err(not_found(
                 "La date de planification doit être au moins 1 minute dans le futur.",
@@ -791,7 +811,7 @@ impl ReminderService {
         Ok(format!(
             "Rappel planifié pour {} destinataire(s) {}.",
             recipients.len(),
-            self.clock.describe(run_at)
+            self.schedule.describe(run_at)
         ))
     }
 
@@ -814,7 +834,7 @@ impl ReminderService {
         let Some(last) = user.last_immediate_send_at else {
             return Ok(0);
         };
-        let elapsed = TimestampMillis::now().0 - last.0;
+        let elapsed = self.clock.now().0 - last.0;
         if elapsed >= IMMEDIATE_COOLDOWN_MS {
             return Ok(0);
         }
@@ -1229,7 +1249,12 @@ mod tests {
     }
 
     fn service(db: &TestDb, gateway: Arc<dyn TelegramGateway>) -> ReminderService {
-        ReminderService::new(db.pool.clone(), gateway, ScheduleClock::default())
+        ReminderService::new(
+            db.pool.clone(),
+            gateway,
+            Clock::fixed(TimestampMillis(1_792_710_317_916)),
+            ScheduleClock::default(),
+        )
     }
 
     #[tokio::test]
@@ -1317,10 +1342,14 @@ mod tests {
                 .with_poll_voters(voters),
         );
         let service = self_service(&db, gateway.clone());
-        let totals = crate::services::PollSyncService::new(db.pool.clone(), gateway)
-            .sync_all()
-            .await
-            .unwrap();
+        let totals = crate::services::PollSyncService::new(
+            db.pool.clone(),
+            gateway,
+            service.clock().clone(),
+        )
+        .sync_all()
+        .await
+        .unwrap();
         assert_eq!(totals.added, 3);
 
         let reply = service.status(TelegramUserId(42)).await.unwrap();
@@ -1438,7 +1467,12 @@ mod tests {
     }
 
     fn self_service(db: &TestDb, gateway: Arc<dyn TelegramGateway>) -> ReminderService {
-        ReminderService::new(db.pool.clone(), gateway, ScheduleClock::default())
+        ReminderService::new(
+            db.pool.clone(),
+            gateway,
+            Clock::fixed(TimestampMillis(1_792_710_317_916)),
+            ScheduleClock::default(),
+        )
     }
 
     #[tokio::test]
@@ -1841,9 +1875,9 @@ mod tests {
     #[tokio::test]
     async fn plan_validates_delay_and_schedules_deliveries() {
         let db = seed("plan").await;
-        let now = TimestampMillis::now();
-        add_subscriber(&db, 43, subscription::ACTIVE, now).await;
         let service = self_service(&db, Arc::new(FakeTelegramGateway::new()));
+        let now = service.clock().now();
+        add_subscriber(&db, 43, subscription::ACTIVE, now).await;
 
         assert!(matches!(
             service.plan(TelegramUserId(42), TimestampMillis(now.0 + 3_600_000)).await,
@@ -1989,5 +2023,112 @@ mod tests {
             crate::telegram::utf16::utf16_len(&preview),
             PREVIEW_MAX_LENGTH + 4
         );
+    }
+    #[tokio::test]
+    async fn send_and_plan_cancel_each_other_and_cooldown_bounds() {
+        let db = seed("interplay").await;
+        let service = self_service(&db, Arc::new(FakeTelegramGateway::new()));
+        let now = service.clock().now();
+        add_subscriber(&db, 43, subscription::ACTIVE, now).await;
+        service
+            .configure_message(TelegramUserId(42), "Bonjour", None)
+            .await
+            .unwrap();
+
+        // Planification : deux envois SCHEDULED et leurs tâches.
+        let run_at = TimestampMillis(now.0 + 3_600_000);
+        service.plan(TelegramUserId(42), run_at).await.unwrap();
+        let scheduled: Vec<_> = repos::list_deliveries_by_trigger(&db.pool, "trig-1")
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|delivery| delivery.status == delivery::SCHEDULED)
+            .collect();
+        assert_eq!(scheduled.len(), 2);
+
+        // Envoi immédiat : les envois planifiés sont annulés, pas les terminés.
+        service.send(TelegramUserId(42)).await.unwrap();
+        let deliveries = repos::list_deliveries_by_trigger(&db.pool, "trig-1")
+            .await
+            .unwrap();
+        let cancelled = deliveries
+            .iter()
+            .filter(|delivery| delivery.status == delivery::CANCELLED)
+            .count();
+        let done = deliveries
+            .iter()
+            .filter(|delivery| delivery.status == delivery::DONE)
+            .count();
+        // L'envoi actif du seed (annulé par `plan`) + les deux envois planifiés.
+        assert_eq!(cancelled, 3);
+        // Les deux envois immédiats + l'ancien envoi `del-done` du seed.
+        assert_eq!(done, 3);
+
+        // Replanification : les envois DONE ne sont pas touchés.
+        service
+            .plan(TelegramUserId(42), TimestampMillis(now.0 + 7_200_000))
+            .await
+            .unwrap();
+        let deliveries = repos::list_deliveries_by_trigger(&db.pool, "trig-1")
+            .await
+            .unwrap();
+        assert_eq!(
+            deliveries
+                .iter()
+                .filter(|delivery| delivery.status == delivery::SCHEDULED)
+                .count(),
+            2
+        );
+        assert_eq!(
+            deliveries
+                .iter()
+                .filter(|delivery| delivery.status == delivery::DONE)
+                .count(),
+            3
+        );
+
+        // Bornes du cooldown anti-spam (5 s).
+        let cooldown = service.send(TelegramUserId(42)).await.unwrap();
+        assert_eq!(
+            cooldown,
+            "Anti-spam : patientez encore 5 s avant un nouvel envoi."
+        );
+        service.clock().set(TimestampMillis(now.0 + 4_999));
+        let cooldown = service.send(TelegramUserId(42)).await.unwrap();
+        assert_eq!(
+            cooldown,
+            "Anti-spam : patientez encore 1 s avant un nouvel envoi."
+        );
+        service.clock().set(TimestampMillis(now.0 + 5_000));
+        assert_eq!(
+            service.send(TelegramUserId(42)).await.unwrap(),
+            "Rappel en cours d’envoi."
+        );
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn plan_never_downgrades_a_closed_option() {
+        let db = seed("closedplan").await;
+        let service = self_service(&db, Arc::new(FakeTelegramGateway::new()));
+        let now = service.clock().now();
+        add_subscriber(&db, 43, subscription::ACTIVE, now).await;
+        repos::update_trigger_status(&db.pool, "trig-1", OptionStatus::Ferme.as_str())
+            .await
+            .unwrap();
+        service
+            .configure_message(TelegramUserId(42), "Bonjour", None)
+            .await
+            .unwrap();
+        service
+            .plan(TelegramUserId(42), TimestampMillis(now.0 + 3_600_000))
+            .await
+            .unwrap();
+        let trigger = repos::get_trigger(&db.pool, "trig-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(trigger.status, OptionStatus::Ferme.as_str());
+        db.cleanup().await;
     }
 }

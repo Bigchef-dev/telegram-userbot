@@ -108,6 +108,21 @@ $BIN --env-file $ENV listen --include-incoming --reply-commands \
   que `demain` sans heure répond `Précisez l’heure (ex. : demain 9h, 24/12 18h30).` et
   qu'une saisie incomprise réaffiche l'usage.
 
+### 2 bis. Tests automatisés (avant toute vérification manuelle)
+
+```bash
+cargo test --workspace --all-features --locked
+```
+
+- 133 tests unitaires + 15 scénarios d'intégration (S1–S15) : rappel complet, `.rappel
+  planifier` déclenché à l'échéance, reprise d'une tâche `PROCESSING` abandonnée,
+  retries/backoff, FloodWait, erreurs permanentes, `.uncible`, non-votants, suppression,
+  concurrence, redémarrage, anti-spam, ids Telegram non récupérables.
+- Suite live (jamais en CI, session réelle, nettoyage automatique) :
+  `set -a && . ./.env && set +a && cargo test -p userbot-core --features test-support --test live -- --ignored --nocapture`.
+  Elle couvre notamment `get_poll_voters` (public/anonime), les ids inrécupérables et la
+  livraison réelle d'une tâche due + d'une tâche restée `SENDING` après crash.
+
 ### 3. Sondage public : métadonnées et octets d'option
 
 Test complet auto-porteur (envoie un sondage public à soi-même dans les messages

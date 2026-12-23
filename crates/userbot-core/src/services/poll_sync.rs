@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use crate::clock::Clock;
 use crate::db::models::TriggerRow;
 use crate::db::repos;
 use crate::domain::status::{action_type, trigger_type};
@@ -47,16 +48,26 @@ pub struct PollSyncService {
     pool: SqlitePool,
     telegram: Arc<dyn TelegramGateway>,
     audience: Arc<PollAudienceService>,
+    clock: Clock,
 }
 
 impl PollSyncService {
-    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>) -> Self {
-        let audience = Arc::new(PollAudienceService::new(pool.clone(), telegram.clone()));
+    pub fn new(pool: SqlitePool, telegram: Arc<dyn TelegramGateway>, clock: Clock) -> Self {
+        let audience = Arc::new(PollAudienceService::new(
+            pool.clone(),
+            telegram.clone(),
+            clock.clone(),
+        ));
         Self {
             pool,
             telegram,
             audience,
+            clock,
         }
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     pub fn audience(&self) -> &Arc<PollAudienceService> {
@@ -117,18 +128,33 @@ impl PollSyncService {
             return Ok(None);
         };
 
-        let voters = self
+        let voters = match self
             .telegram
             .get_poll_voters(ChatId(chat_id), MessageId(poll_message_id), option)
-            .await?;
-        let Some(voters) = voters else {
-            tracing::warn!(
-                event = "poll.sync_skipped",
-                extRef = %trigger.ext_ref,
-                reason = "voters_unavailable",
-                "poll.sync_skipped"
-            );
-            return Ok(None);
+            .await
+        {
+            Ok(Some(voters)) => voters,
+            Ok(None) => {
+                tracing::warn!(
+                    event = "poll.sync_skipped",
+                    extRef = %trigger.ext_ref,
+                    reason = "voters_unavailable",
+                    "poll.sync_skipped"
+                );
+                return Ok(None);
+            }
+            // Sondage supprimé, compte non admin, canal privé, chat non supergroupe…
+            Err(error) if !error.is_transient() => {
+                tracing::warn!(
+                    event = "poll.sync_skipped",
+                    extRef = %trigger.ext_ref,
+                    reason = error.code(),
+                    err = %error,
+                    "poll.sync_skipped"
+                );
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
         };
 
         let result = self
@@ -201,6 +227,9 @@ mod tests {
         .unwrap();
     }
 
+    use crate::clock::Clock;
+    use crate::domain::TelegramError;
+
     fn voters(entries: &[(i64, &str)]) -> PollVoters {
         PollVoters {
             voters: entries
@@ -228,7 +257,11 @@ mod tests {
                 .with_self_id(TelegramUserId(999))
                 .with_poll_voters(voters(&[(1, "a"), (2, "b"), (3, "c")])),
         );
-        let sync = PollSyncService::new(db.pool.clone(), gateway);
+        let sync = PollSyncService::new(
+            db.pool.clone(),
+            gateway,
+            Clock::fixed(crate::time::TimestampMillis(1_792_710_317_916)),
+        );
 
         let totals = sync.sync_all().await.unwrap();
         assert_eq!(totals.added, 3);
@@ -259,7 +292,11 @@ mod tests {
         let db = TestDb::new().await;
         seed(&db, PAYLOAD).await;
         let gateway = Arc::new(FakeTelegramGateway::new().with_self_id(TelegramUserId(999)));
-        let sync = PollSyncService::new(db.pool.clone(), gateway);
+        let sync = PollSyncService::new(
+            db.pool.clone(),
+            gateway,
+            Clock::fixed(crate::time::TimestampMillis(1_792_710_317_916)),
+        );
 
         let totals = sync.sync_all().await.unwrap();
         assert_eq!(totals, SyncTotals::default());
@@ -281,7 +318,11 @@ mod tests {
                 .with_self_id(TelegramUserId(999))
                 .with_poll_voters(voters(&[(1, "a")])),
         );
-        let sync = PollSyncService::new(db.pool.clone(), gateway);
+        let sync = PollSyncService::new(
+            db.pool.clone(),
+            gateway,
+            Clock::fixed(crate::time::TimestampMillis(1_792_710_317_916)),
+        );
         let totals = sync.sync_all().await.unwrap();
         assert_eq!(totals, SyncTotals::default());
         assert!(
@@ -300,5 +341,57 @@ mod tests {
         assert!(option_from_ext_ref("777:").is_none());
         assert!(option_from_ext_ref("777:!!").is_none());
         assert!(option_from_ext_ref("777").is_none());
+    }
+    #[tokio::test]
+    async fn skips_permanently_on_account_limits() {
+        for error in [
+            TelegramError::AdminRequired,
+            TelegramError::ChannelPrivate,
+            TelegramError::UnsupportedChat,
+            TelegramError::MessageNotFound,
+        ] {
+            let db = TestDb::new().await;
+            seed(&db, PAYLOAD).await;
+            let gateway = Arc::new(
+                FakeTelegramGateway::new()
+                    .with_self_id(TelegramUserId(999))
+                    .with_poll_voters_error(error.clone()),
+            );
+            let sync = PollSyncService::new(
+                db.pool.clone(),
+                gateway,
+                Clock::fixed(crate::time::TimestampMillis(1_792_710_317_916)),
+            );
+            let totals = sync.sync_all().await.unwrap();
+            assert_eq!(totals, SyncTotals::default(), "{error:?}");
+            assert!(
+                repos::list_subscriptions_by_workflow(&db.pool, "wf-1")
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "{error:?}"
+            );
+            db.cleanup().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn counts_transient_error_as_failure() {
+        let db = TestDb::new().await;
+        seed(&db, PAYLOAD).await;
+        let gateway = Arc::new(
+            FakeTelegramGateway::new()
+                .with_self_id(TelegramUserId(999))
+                .with_poll_voters_error(TelegramError::Unavailable("réseau".into())),
+        );
+        let sync = PollSyncService::new(
+            db.pool.clone(),
+            gateway,
+            Clock::fixed(crate::time::TimestampMillis(1_792_710_317_916)),
+        );
+        let totals = sync.sync_all().await.unwrap();
+        assert_eq!(totals.failed, 1);
+        assert_eq!(totals.added, 0);
+        db.cleanup().await;
     }
 }

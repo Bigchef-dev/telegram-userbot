@@ -165,6 +165,7 @@ mod tests {
         let reminders = Arc::new(ReminderService::new(
             db.pool.clone(),
             gateway,
+            crate::clock::Clock::system(),
             ScheduleClock::default(),
         ));
         CommandService::new(vec![Arc::new(ReminderCommandHandler::new(reminders))])
