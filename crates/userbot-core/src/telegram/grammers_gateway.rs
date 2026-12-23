@@ -721,6 +721,86 @@ impl TelegramGateway for GrammersGateway {
         Ok(contacts)
     }
 
+    async fn get_user_full(
+        &self,
+        user_id: TelegramUserId,
+    ) -> Result<Option<String>, TelegramError> {
+        let peer_ref = self.resolve_peer_ref(ChatId(user_id.0)).await?;
+        let input_user: tl::enums::InputUser = (&peer_ref).into();
+        let response = self
+            .client
+            .invoke(&tl::functions::users::GetFullUser { id: input_user })
+            .await
+            .map_err(map_invocation_error)?;
+        let tl::enums::users::UserFull::Full(payload) = response;
+        let tl::enums::UserFull::Full(full) = payload.full_user;
+        Ok(full
+            .about
+            .map(|about| about.trim().to_owned())
+            .filter(|about| !about.is_empty()))
+    }
+
+    async fn get_common_chats(
+        &self,
+        user_id: TelegramUserId,
+        limit: usize,
+    ) -> Result<Vec<String>, TelegramError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let peer_ref = self.resolve_peer_ref(ChatId(user_id.0)).await?;
+        let input_user: tl::enums::InputUser = (&peer_ref).into();
+
+        let mut titles: Vec<String> = Vec::new();
+        let mut seen_titles: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut max_id: i64 = 0;
+        for _ in 0..10 {
+            let remaining = limit.saturating_sub(titles.len());
+            if remaining == 0 {
+                break;
+            }
+            let want = i32::try_from(remaining).unwrap_or(i32::MAX).min(100);
+            let response = self
+                .client
+                .invoke(&tl::functions::messages::GetCommonChats {
+                    user_id: input_user.clone(),
+                    max_id,
+                    limit: want,
+                })
+                .await
+                .map_err(map_invocation_error)?;
+            let chats = match response {
+                tl::enums::messages::Chats::Chats(list) => list.chats,
+                tl::enums::messages::Chats::Slice(slice) => slice.chats,
+            };
+            if chats.is_empty() {
+                break;
+            }
+            let page_last_id = chats.last().map(|chat| chat.id()).unwrap_or(max_id);
+            for chat in chats {
+                let title = match &chat {
+                    tl::enums::Chat::Chat(raw) => Some(raw.title.as_str()),
+                    tl::enums::Chat::Channel(raw) => Some(raw.title.as_str()),
+                    _ => None,
+                };
+                if let Some(title) = title {
+                    let title = title.trim();
+                    if !title.is_empty() && seen_titles.insert(title.to_owned()) {
+                        titles.push(title.to_owned());
+                    }
+                }
+                if titles.len() >= limit {
+                    break;
+                }
+            }
+            if page_last_id <= max_id {
+                break;
+            }
+            max_id = page_last_id;
+        }
+        Ok(titles)
+    }
+
     async fn build_message_link(&self, chat_id: ChatId, message_id: MessageId) -> Option<String> {
         let peer_ref = self.resolve_peer_ref(chat_id).await.ok()?;
         let peer = self.client.resolve_peer(peer_ref).await.ok()?;

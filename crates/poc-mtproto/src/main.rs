@@ -123,6 +123,15 @@ enum Command {
         /// Exporte les votants de toutes les options du sondage
         #[arg(long)]
         all_options: bool,
+        /// Ajoute la bio Telegram (NOTE) via users.getFullUser (un appel par contact)
+        #[arg(long)]
+        with_bio: bool,
+        /// Ajoute les groupes en commun (CATEGORIES) via messages.getCommonChats
+        #[arg(long)]
+        with_groups: bool,
+        /// Nombre maximal de groupes en commun par contact
+        #[arg(long, default_value_t = userbot_core::export::DEFAULT_MAX_GROUPS)]
+        max_groups: usize,
         /// Chemin de sortie explicite (sinon EXPORT_DIR horodaté)
         #[arg(long)]
         output: Option<PathBuf>,
@@ -879,6 +888,9 @@ struct ExportContactsRequest {
     poll_message_id: Option<i32>,
     option_base64: Option<String>,
     all_options: bool,
+    with_bio: bool,
+    with_groups: bool,
+    max_groups: usize,
     output: Option<PathBuf>,
     dry_run: bool,
 }
@@ -891,7 +903,7 @@ async fn cmd_export_contacts(cli: &Cli, request: ExportContactsRequest) -> Resul
     let self_id = gateway.self_id().await.map_err(telegram_to_anyhow)?;
     let now = userbot_core::time::TimestampMillis::now();
 
-    let (selection, source) = match (
+    let (mut selection, source) = match (
         request.chat_id,
         request.poll_message_id,
         request.option_base64.as_deref(),
@@ -955,6 +967,16 @@ async fn cmd_export_contacts(cli: &Cli, request: ExportContactsRequest) -> Resul
         }
         _ => bail!("--chat-id et --poll-message-id doivent être fournis ensemble"),
     };
+    let enrichment = userbot_core::export::enrich_contacts(
+        &mut selection.contacts,
+        &gateway,
+        &userbot_core::export::EnrichmentOptions {
+            with_bio: request.with_bio,
+            with_common_groups: request.with_groups,
+            max_groups: request.max_groups,
+        },
+    )
+    .await;
     let rendered = userbot_core::export::render_file(&selection.contacts);
 
     let mut purged = 0usize;
@@ -989,6 +1011,11 @@ async fn cmd_export_contacts(cli: &Cli, request: ExportContactsRequest) -> Resul
         "source": source,
         "bytes": rendered.len(),
         "purged": purged,
+        "enriched": {
+            "bios": enrichment.bios,
+            "group_lists": enrichment.group_lists,
+            "failures": enrichment.failures,
+        },
     }))
 }
 
@@ -1239,6 +1266,9 @@ async fn main() -> Result<()> {
             poll_message_id,
             option_base64,
             all_options,
+            with_bio,
+            with_groups,
+            max_groups,
             output,
             dry_run,
         } => {
@@ -1249,6 +1279,9 @@ async fn main() -> Result<()> {
                     poll_message_id: *poll_message_id,
                     option_base64: option_base64.clone(),
                     all_options: *all_options,
+                    with_bio: *with_bio,
+                    with_groups: *with_groups,
+                    max_groups: *max_groups,
                     output: output.clone(),
                     dry_run: *dry_run,
                 },

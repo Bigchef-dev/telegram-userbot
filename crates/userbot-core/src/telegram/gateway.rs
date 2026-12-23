@@ -43,5 +43,15 @@ pub trait TelegramGateway: Send + Sync + 'static {
     async fn get_chat_audience(&self, chat_id: ChatId) -> Result<ChatAudience, TelegramError>;
     /// Carnet d'adresses du compte (contacts enregistrés, profils fournis par Telegram).
     async fn get_contacts(&self) -> Result<Vec<TelegramContact>, TelegramError>;
+    /// Bio (`UserFull.about`) d'un utilisateur, si sa confidentialité l'autorise.
+    async fn get_user_full(&self, user_id: TelegramUserId)
+    -> Result<Option<String>, TelegramError>;
+    /// Titres des chats en commun avec un utilisateur (limités à `limit`), l'opérateur
+    /// n'étant jamais inclus.
+    async fn get_common_chats(
+        &self,
+        user_id: TelegramUserId,
+        limit: usize,
+    ) -> Result<Vec<String>, TelegramError>;
     async fn build_message_link(&self, chat_id: ChatId, message_id: MessageId) -> Option<String>;
 }

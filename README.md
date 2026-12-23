@@ -237,11 +237,19 @@ sans BOM, retours à la ligne CRLF et lignes repliées au-delà de 75 octets :
 - votants d'un sondage : `export-contacts <chat_id> --poll-message-id <id> --option-base64 MA==`
   (ou `--all-options` pour toutes les options).
 
+Enrichissement optionnel (un appel Telegram par contact et par champ) :
+`--with-bio` ajoute la bio (`UserFull.about`) dans `NOTE`, `--with-groups` ajoute les
+groupes en commun (`messages.getCommonChats`) dans `CATEGORIES`, plafonnés à
+`--max-groups` (10 par défaut). Un échec par contact est ignoré et compté dans
+`enriched.failures`, jamais bloquant.
+
 ```bash
 cargo run -p poc-mtproto -- --env-file .env export-contacts --output contacts.vcf
 cargo run -p poc-mtproto -- --env-file .env export-contacts -100… --output participants.vcf
 cargo run -p poc-mtproto -- --env-file .env export-contacts -100… \
   --poll-message-id 14153 --option-base64 NA== --output votants.vcf
+cargo run -p poc-mtproto -- --env-file .env export-contacts --with-bio --with-groups \
+  --max-groups 10 --output contacts-enrichis.vcf
 ```
 
 Sans `--output`, le fichier est écrit dans `EXPORT_DIR` sous `contacts-AAAAMMJJ-HHMMSS.vcf`
@@ -250,10 +258,12 @@ purgés. `--dry-run` n'écrit rien et affiche le résumé JSON.
 
 Garanties : `VERSION:4.0` unique par fichier, `FN` toujours renseigné, `N` à 5 composants,
 `UID` stable par compte (UUID dérivé de l'identifiant Telegram, identique d'un export à
-l'autre pour CardDAV), `TEL;VALUE=uri;TYPE=cell,voice:tel:+33…` en E.164 (un numéro local
-commençant par `0` est ignoré), échappement `\,` `\;` `\\` `\n`, `ADR` à 7 composants,
-`REV` en UTC basique, photo en URL uniquement (jamais de base64), opérateur exclu et
-doublons (même UID ou même téléphone normalisé) retirés.
+l'autre pour CardDAV), `NICKNAME` + `URL` pour le username, `TEL;VALUE=uri;TYPE=cell,voice:tel:+33…`
+en E.164 (un numéro local commençant par `0` est ignoré), `NOTE` = bio (si `--with-bio`)
+puis `Telegram tg://user?id=…`, `CATEGORIES` = groupes en commun (si `--with-groups`),
+échappement `\,` `\;` `\\` `\n`, `ADR` à 7 composants, `REV` en UTC basique, photo en
+URL uniquement (jamais de base64), opérateur exclu et doublons (même UID ou même
+téléphone normalisé) retirés.
 
 ## VS Code
 

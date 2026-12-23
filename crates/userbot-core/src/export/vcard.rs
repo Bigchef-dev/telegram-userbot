@@ -68,6 +68,10 @@ pub struct VCardContact {
     pub telegram_id: Option<i64>,
     pub organization: Option<String>,
     pub address: Option<PostalAddress>,
+    /// Bio Telegram (`UserFull.about`), rendue dans `NOTE` avant le lien Telegram.
+    pub bio: Option<String>,
+    /// Titres des groupes en commun avec l'opérateur, rendus en `CATEGORIES`.
+    pub common_groups: Vec<String>,
     pub note: Option<String>,
     /// URL de photo uniquement (jamais de base64 embarqué).
     pub photo_url: Option<String>,
@@ -93,6 +97,8 @@ impl VCardContact {
             telegram_id: Some(contact.user_id.0),
             organization: None,
             address: None,
+            bio: None,
+            common_groups: Vec::new(),
             note: Some(format!("Telegram tg://user?id={}", contact.user_id.0)),
             photo_url: None,
             rev,
@@ -114,6 +120,8 @@ impl VCardContact {
             telegram_id: Some(user_id.0),
             organization: None,
             address: None,
+            bio: None,
+            common_groups: Vec::new(),
             note: Some(format!("Telegram tg://user?id={}", user_id.0)),
             photo_url: None,
             rev,
@@ -288,6 +296,59 @@ pub fn fold_line(line: &str) -> String {
     folded
 }
 
+/// Longueur maximale de la bio reprise dans `NOTE` (caractères, pas octets).
+pub const BIO_MAX_CHARS: usize = 500;
+
+/// Bio normalisée : espaces de bord retirés, tronquée à [`BIO_MAX_CHARS`] avec `…`.
+pub fn normalize_bio(bio: &str) -> String {
+    let trimmed = bio.trim();
+    if trimmed.chars().count() <= BIO_MAX_CHARS {
+        return trimmed.to_owned();
+    }
+    let mut truncated: String = trimmed.chars().take(BIO_MAX_CHARS).collect();
+    truncated.push('…');
+    truncated
+}
+
+/// Contenu de `NOTE` : bio (si présente) puis le lien Telegram, séparés par un saut de
+/// ligne (échappé en `\n` littéral au rendu).
+fn compose_note(contact: &VCardContact) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(bio) = non_empty(contact.bio.as_deref()) {
+        parts.push(normalize_bio(&bio));
+    }
+    if let Some(note) = non_empty(contact.note.as_deref()) {
+        parts.push(note);
+    }
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+/// `CATEGORIES` : titres échappés séparés par des virgules (liste texte vCard 4.0).
+fn render_categories(groups: &[String]) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut titles: Vec<String> = Vec::new();
+    for group in groups {
+        let title = group.trim();
+        if title.is_empty() {
+            continue;
+        }
+        if seen.insert(title.to_owned()) {
+            titles.push(title.to_owned());
+        }
+    }
+    titles.sort();
+    if titles.is_empty() {
+        return None;
+    }
+    Some(
+        titles
+            .iter()
+            .map(|title| escape_text(title))
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
 /// Sérialise un contact en carte vCard 4.0 complète (CRLF, sans BOM).
 pub fn render_contact(contact: &VCardContact) -> String {
     let mut lines: Vec<String> = Vec::new();
@@ -308,7 +369,8 @@ pub fn render_contact(contact: &VCardContact) -> String {
     if let Some(email) = non_empty(contact.email.as_deref()) {
         lines.push(format!("EMAIL:{}", escape_text(&email)));
     }
-    if let Some(username) = non_empty(contact.username.as_deref()) {
+    if let Some(username) = sanitize_username(contact.username.as_deref()) {
+        lines.push(format!("NICKNAME:{username}"));
         lines.push(format!("URL:https://t.me/{username}"));
     }
     if let Some(photo_url) = non_empty(contact.photo_url.as_deref())
@@ -316,7 +378,10 @@ pub fn render_contact(contact: &VCardContact) -> String {
     {
         lines.push(format!("PHOTO;VALUE=uri:{photo_url}"));
     }
-    if let Some(note) = non_empty(contact.note.as_deref()) {
+    if let Some(categories) = render_categories(&contact.common_groups) {
+        lines.push(format!("CATEGORIES:{categories}"));
+    }
+    if let Some(note) = compose_note(contact) {
         lines.push(format!("NOTE:{}", escape_text(&note)));
     }
     lines.push(format!("REV:{}", contact.rev.to_utc_basic()));
@@ -573,6 +638,8 @@ mod tests {
             telegram_id: Some(123),
             organization: None,
             address: None,
+            bio: None,
+            common_groups: Vec::new(),
             note: Some("Telegram tg://user?id=123".to_owned()),
             photo_url: None,
             rev: REV,
@@ -583,7 +650,7 @@ mod tests {
     fn renders_vcard_4_with_crlf_and_required_fields() {
         let rendered = render_contact(&sample_contact());
         let expected = format!(
-            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:urn:uuid:{}\r\nFN:Claire Dupont\r\nN:Dupont;Claire;;;\r\nTEL;VALUE=uri;TYPE=cell,voice:tel:+33612345678\r\nEMAIL:claire.dupont@example.com\r\nURL:https://t.me/claire\r\nNOTE:Telegram tg://user?id=123\r\nREV:{}\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:urn:uuid:{}\r\nFN:Claire Dupont\r\nN:Dupont;Claire;;;\r\nTEL;VALUE=uri;TYPE=cell,voice:tel:+33612345678\r\nEMAIL:claire.dupont@example.com\r\nNICKNAME:claire\r\nURL:https://t.me/claire\r\nNOTE:Telegram tg://user?id=123\r\nREV:{}\r\nEND:VCARD\r\n",
             uid_for_telegram_id(123),
             REV.to_utc_basic()
         );
@@ -651,6 +718,72 @@ mod tests {
     }
 
     #[test]
+    fn renders_nickname_bio_and_categories() {
+        let mut contact = sample_contact();
+        contact.bio = Some("Bio ligne 1\nligne 2, ok; fin".to_owned());
+        contact.common_groups = vec![
+            "Groupe B".to_owned(),
+            "Groupe A".to_owned(),
+            "Groupe A".to_owned(),
+            "  ".to_owned(),
+        ];
+        let rendered = render_contact(&contact);
+        assert!(rendered.contains("NICKNAME:claire\r\n"));
+        assert!(rendered.contains("CATEGORIES:Groupe A,Groupe B\r\n"));
+        assert!(
+            rendered.contains(
+                "NOTE:Bio ligne 1\\nligne 2\\, ok\\; fin\\nTelegram tg://user?id=123\r\n"
+            )
+        );
+
+        let card = &parse_vcards(&rendered)[0];
+        assert_eq!(card.first("NICKNAME").as_deref(), Some("claire"));
+        assert_eq!(
+            card.first("CATEGORIES").as_deref(),
+            Some("Groupe A,Groupe B")
+        );
+        assert_eq!(
+            card.first("NOTE").as_deref(),
+            Some("Bio ligne 1\nligne 2, ok; fin\nTelegram tg://user?id=123")
+        );
+    }
+
+    #[test]
+    fn omits_nickname_and_categories_when_absent() {
+        let mut contact = sample_contact();
+        contact.username = None;
+        contact.common_groups = vec!["   ".to_owned(), String::new()];
+        let rendered = render_contact(&contact);
+        assert!(!rendered.contains("NICKNAME"));
+        assert!(!rendered.contains("CATEGORIES"));
+        assert!(!rendered.contains("URL:"));
+        // Username invalide (caractères hors [A-Za-z0-9_]) : ni NICKNAME ni URL.
+        let mut contact = sample_contact();
+        contact.username = Some("nom invalide!".to_owned());
+        let rendered = render_contact(&contact);
+        assert!(!rendered.contains("NICKNAME"));
+        assert!(!rendered.contains("URL:"));
+    }
+
+    #[test]
+    fn truncates_long_bio_to_500_characters() {
+        let long_bio = "é".repeat(BIO_MAX_CHARS + 20);
+        let mut contact = sample_contact();
+        contact.bio = Some(long_bio.clone());
+        let rendered = render_contact(&contact);
+        let card = &parse_vcards(&rendered)[0];
+        let note = card.first("NOTE").unwrap();
+        let bio_part = note.split('\n').next().unwrap();
+        assert_eq!(bio_part.chars().count(), BIO_MAX_CHARS + 1);
+        assert!(bio_part.ends_with('…'));
+        assert_eq!(
+            normalize_bio(&long_bio),
+            format!("{}…", "é".repeat(BIO_MAX_CHARS))
+        );
+        assert_eq!(normalize_bio("  courte  "), "courte");
+    }
+
+    #[test]
     fn renders_postal_address_on_seven_components() {
         let mut contact = sample_contact();
         contact.address = Some(PostalAddress {
@@ -711,6 +844,15 @@ mod tests {
                     country: Some("France".to_owned()),
                     kind: Some("home".to_owned()),
                 }),
+                bio: Some(
+                    "Bio d'exemple : ligne 1, avec virgule\nligne 2 ; point-virgule et accent é 😀"
+                        .to_owned(),
+                ),
+                common_groups: vec![
+                    "Groupe B".to_owned(),
+                    "Groupe A".to_owned(),
+                    "Groupe A".to_owned(),
+                ],
                 note: Some(
                     "Note longue pour vérifier le repli des lignes au-delà de soixante-quinze octets sans couper les accents ni les emoji 😀."
                         .to_owned(),

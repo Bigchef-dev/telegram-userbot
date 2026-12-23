@@ -236,52 +236,56 @@ Contacts, Proton). Une seule version par fichier (4.0, pas de mélange 3.0/4.0).
       `.vcf` externe, `X-…` ignoré, groupes `itemN.` retirés, `PHOTO` base64 ignorée.
 - [x] `PHOTO` : URL uniquement (`PHOTO;VALUE=uri:https://…`), jamais de base64 embarqué.
 
-### Champs enrichis — bio, username, groupes en commun (à implémenter)
+### Champs enrichis — bio, username, groupes en commun
 
-Données supplémentaires demandées pour les cartes : le username dans un champ dédié, la
-bio Telegram et les groupes en commun avec l’opérateur. Chacune a un emplacement vCard
-4.0 standard (aucun champ propriétaire `X-…`).
+Données supplémentaires des cartes : le username dans un champ dédié, la bio Telegram et
+les groupes en commun avec l’opérateur. Chacune a un emplacement vCard 4.0 standard
+(aucun champ propriétaire `X-…`).
 
-- [ ] **Username** : `NICKNAME:<username>` (RFC 6350 §6.2.3) en plus du
-      `URL:https://t.me/<username>` déjà émis. `@` retiré, `[A-Za-z0-9_]` uniquement ;
-      aucun `NICKNAME` si le username est absent ou invalide. Le username reste dans `FN`
-      en repli quand le nom est vide.
-- [ ] **Bio** : `UserFull.about` (via `users.getFullUser`) fusionnée dans `NOTE` :
+- [x] **Username** : `NICKNAME:<username>` (RFC 6350 §6.2.3) en plus du
+      `URL:https://t.me/<username>` déjà émis. `@` retiré, `[A-Za-z0-9_]` uniquement
+      (vérifié aussi au rendu) ; aucun `NICKNAME` si le username est absent ou invalide.
+      Le username reste dans `FN` en repli quand le nom est vide.
+- [x] **Bio** : `UserFull.about` (via `users.getFullUser`) fusionnée dans `NOTE` :
       `NOTE:<bio échappée>` puis une ligne `Telegram tg://user?id=<id>` (le saut de ligne
       devient `\n` littéral, le repli 75 octets s’applique). Bio vide ou blanche → `NOTE`
-      actuel seul. Bio limitée à 500 caractères au-delà desquels elle est tronquée avec
-      `…` (l’API Telegram plafonne déjà à ~70). Échec de `users.getFullUser`
-      (confidentialité, compte supprimé, FloodWait non résolu) → `NOTE` sans bio,
-      journalisé, l’export continue.
-- [ ] **Groupes en commun** : titres renvoyés par `users.getCommonChats` (chats où
+      actuel seul. Bio limitée à 500 caractères (`BIO_MAX_CHARS`, tronquée avec `…`).
+      Échec de `users.getFullUser` (confidentialité, compte supprimé, erreur réseau) →
+      `NOTE` sans bio, journalisé (`contacts.bio_skipped`), l’export continue.
+- [x] **Groupes en commun** : titres renvoyés par `messages.getCommonChats` (chats où
       l’opérateur et le contact sont tous deux membres), rendus en
       `CATEGORIES:<Groupe A>,<Groupe B>,…` (liste texte vCard 4.0, virgules séparatrices,
-      `,` `;` `\` échappés dans chaque titre). Titres dédoublonnés, triés par ordre
-      alphabétique, vides ignorés ; aucun `CATEGORIES` si la liste est vide. Plafond par
+      `,` `;` `\` échappés dans chaque titre). Titres dédoublonnés, triés (ordre
+      alphabétique), vides ignorés ; aucun `CATEGORIES` si la liste est vide. Plafond par
       défaut de 10 groupes (`--max-groups <n>`), pagination `getCommonChats` arrêtée dès
-      le plafond. L’opérateur et les chats inaccessibles sont exclus ; une erreur par
-      contact est journalisée sans faire échouer l’export.
-- [ ] **Coût réseau** : bio et groupes nécessitent un appel API par contact ; ils restent
+      le plafond ; chats inaccessibles (`ChatForbidden`, `ChannelForbidden`, …) et
+      opérateur exclus. Une erreur par contact est journalisée
+      (`contacts.groups_skipped`) sans faire échouer l’export.
+- [x] **Coût réseau** : bio et groupes nécessitent un appel API par contact ; ils restent
       **opt-in** (`--with-bio`, `--with-groups`) pour ne pas modifier l’export par défaut.
-      Appels séquentiels, respect de `FloodWait` (attente puis nouvelle tentative) et
-      arrêt propre du champ concerné en cas d’échec répété.
-- [ ] **Gateway** : `get_user_full(user_id) -> Option<String>` (bio) et
+      Appels séquentiels, `FloodWait` attendu puis requête retentée une fois, échec
+      définitif du champ ignoré.
+- [x] **Gateway** : `get_user_full(user_id) -> Option<String>` (bio) et
       `get_common_chats(user_id, limit) -> Vec<String>` (titres) dans `TelegramGateway`,
-      implémentation `GrammersGateway` (`users.getFullUser`, `users.getCommonChats`) et
-      fake de test configurable (`with_bio`, `with_common_chats`).
-- [ ] **Sélection** : la bio et les groupes sont portés par `VCardContact` (`bio:
-      Option<String>`, `common_groups: Vec<String>`) ; les constructeurs
-      `from_telegram`/`from_profile` restent sans appel réseau, l’enrichissement est
-      appliqué après coup par l’appelant (POC, futur pont mobile).
-- [ ] **Tests** : `NICKNAME` (username valide, invalide, absent) ; bio avec retours à la
+      implémentation `GrammersGateway` (`users.getFullUser`, pagination
+      `messages.getCommonChats` jusqu’à 10 pages) et fake de test configurable
+      (`with_bio`, `with_common_chats`, erreurs dédiées).
+- [x] **Sélection** : bio et groupes portés par `VCardContact` (`bio: Option<String>`,
+      `common_groups: Vec<String>`) ; les constructeurs `from_telegram`/`from_profile`
+      restent sans appel réseau, l’enrichissement est appliqué par `enrich_contacts`
+      (POC, futur pont mobile).
+- [x] **Tests** : `NICKNAME` (username valide, invalide, absent) ; bio avec retours à la
       ligne, virgules, points-virgules, accents, emoji et repli > 75 octets ; bio vide →
       `NOTE` actuel ; bio tronquée à 500 caractères ; groupes triés, dédoublonnés,
       échappés, plafonnés ; `CATEGORIES` absent sans groupe ; échec API par contact sans
       faire échouer l’export ; golden mis à jour avec un contact bio + groupes ;
       invariants (UTF-8 sans BOM, CRLF, ≤ 75 octets) vérifiés sur le fichier enrichi.
-- [ ] **Documentation** : README (options `--with-bio`, `--with-groups`, `--max-groups`,
+- [x] **Documentation** : README (options `--with-bio`, `--with-groups`, `--max-groups`,
       emplacements `NICKNAME`/`NOTE`/`CATEGORIES`), `scripts/poc/run-checks.md` (contrôle
-      des trois champs) et vérification réelle sur un contact avec bio et groupes communs.
+      des trois champs) et vérification réelle.
+- [x] **Vérification réelle** : 2 votants exportés avec groupes communs
+      (`CATEGORIES:…`) ; 170 contacts avec `--with-bio --with-groups --max-groups 3` :
+      42 bios, 155 listes de groupes, 49 `NICKNAME`, 0 échec, 0 ligne > 75 octets.
 
 ### Source, sortie et options
 

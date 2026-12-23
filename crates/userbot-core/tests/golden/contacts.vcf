@@ -5,6 +5,7 @@ FN:Claire Dupont
 N:Dupont;Claire;;;
 TEL;VALUE=uri;TYPE=cell,voice:tel:+33612345678
 EMAIL:claire.dupont@example.com
+NICKNAME:claire
 URL:https://t.me/claire
 NOTE:Telegram tg://user?id=123
 REV:20261223T002200Z
@@ -16,9 +17,12 @@ FN:Élodie 😀 Dupont\, « test »
 N:;;;;
 ORG:ACME\; Studio
 ADR;TYPE=home:;;1 place du Marché;Lorient;;56100;France
+NICKNAME:elodie_test
 URL:https://t.me/elodie_test
 PHOTO;VALUE=uri:https://example.org/photo.jpg
-NOTE:Note longue pour vérifier le repli des lignes au-delà de soixante-qu
- inze octets sans couper les accents ni les emoji 😀.
+CATEGORIES:Groupe A,Groupe B
+NOTE:Bio d'exemple : ligne 1\, avec virgule\nligne 2 \; point-virgule et ac
+ cent é 😀\nNote longue pour vérifier le repli des lignes au-delà de s
+ oixante-quinze octets sans couper les accents ni les emoji 😀.
 REV:20261223T002200Z
 END:VCARD

@@ -50,6 +50,10 @@ pub struct FakeTelegramGateway {
     audience: Mutex<ChatAudience>,
     profile: Mutex<Option<Profile>>,
     contacts: Mutex<Vec<TelegramContact>>,
+    bios: Mutex<HashMap<i64, String>>,
+    common_chats: Mutex<HashMap<i64, Vec<String>>>,
+    bio_error: Mutex<Option<TelegramError>>,
+    common_chats_error: Mutex<Option<TelegramError>>,
     link: Mutex<Option<String>>,
     sent_messages: Mutex<Vec<SendMessageRequest>>,
     sent_files: Mutex<Vec<SendFileRequest>>,
@@ -75,6 +79,10 @@ impl FakeTelegramGateway {
             }),
             profile: Mutex::new(None),
             contacts: Mutex::new(Vec::new()),
+            bios: Mutex::new(HashMap::new()),
+            common_chats: Mutex::new(HashMap::new()),
+            bio_error: Mutex::new(None),
+            common_chats_error: Mutex::new(None),
             link: Mutex::new(None),
             sent_messages: Mutex::new(Vec::new()),
             sent_files: Mutex::new(Vec::new()),
@@ -110,6 +118,29 @@ impl FakeTelegramGateway {
 
     pub fn with_contacts(self, contacts: Vec<TelegramContact>) -> Self {
         *self.contacts.lock().unwrap() = contacts;
+        self
+    }
+
+    pub fn with_bio(self, user_id: i64, bio: &str) -> Self {
+        self.bios.lock().unwrap().insert(user_id, bio.to_owned());
+        self
+    }
+
+    pub fn with_common_chats(self, user_id: i64, titles: &[&str]) -> Self {
+        self.common_chats.lock().unwrap().insert(
+            user_id,
+            titles.iter().map(|title| (*title).to_owned()).collect(),
+        );
+        self
+    }
+
+    pub fn with_bio_error(self, error: TelegramError) -> Self {
+        *self.bio_error.lock().unwrap() = Some(error);
+        self
+    }
+
+    pub fn with_common_chats_error(self, error: TelegramError) -> Self {
+        *self.common_chats_error.lock().unwrap() = Some(error);
         self
     }
 
@@ -262,6 +293,35 @@ impl TelegramGateway for FakeTelegramGateway {
 
     async fn get_contacts(&self) -> Result<Vec<TelegramContact>, TelegramError> {
         Ok(self.contacts.lock().unwrap().clone())
+    }
+
+    async fn get_user_full(
+        &self,
+        user_id: TelegramUserId,
+    ) -> Result<Option<String>, TelegramError> {
+        if let Some(error) = self.bio_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        Ok(self.bios.lock().unwrap().get(&user_id.0).cloned())
+    }
+
+    async fn get_common_chats(
+        &self,
+        user_id: TelegramUserId,
+        limit: usize,
+    ) -> Result<Vec<String>, TelegramError> {
+        if let Some(error) = self.common_chats_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        let mut titles = self
+            .common_chats
+            .lock()
+            .unwrap()
+            .get(&user_id.0)
+            .cloned()
+            .unwrap_or_default();
+        titles.truncate(limit);
+        Ok(titles)
     }
 
     async fn build_message_link(&self, _chat_id: ChatId, _message_id: MessageId) -> Option<String> {
