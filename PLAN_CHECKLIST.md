@@ -198,6 +198,73 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 - [ ] Export CSV : contenu et format identiques, sortie fichier/bytes.
 - [ ] Tests unitaires avec `FakeTelegramGateway` couvrant les cas limites.
 
+## Export de contacts — vCard 4.0 (`.vcf`)
+
+Nouvel export hors parité NestJS : générer des fichiers `.vcf` **vCard 4.0** (RFC 6350)
+propres et importables partout (Nextcloud, Thunderbird, Android/DAVx⁵, iOS, Google
+Contacts, Proton). Décisions par défaut à valider à l’implémentation : une seule version
+par fichier (4.0, pas de mélange 3.0/4.0), pas de variante 3.0 sauf besoin client avéré.
+
+### Format et encodage
+
+- [ ] UTF-8 **sans BOM**.
+- [ ] Fins de ligne **CRLF** (`\r\n`) uniquement, y compris la dernière ligne.
+- [ ] Repli des lignes (folding) au-delà de **75 octets** : `\r\n` + espace (une ligne
+      logique peut être repliée sur plusieurs lignes, jamais coupée au milieu d’un
+      caractère UTF-8).
+- [ ] Une carte par contact : `BEGIN:VCARD` … `END:VCARD`, `VERSION:4.0` en premier
+      (ou juste après `BEGIN`), aucun champ vide inutile.
+
+### Champs et valeurs
+
+- [ ] `FN` (Formatted Name) obligatoire, jamais vide (repli sur `N`, `@username` ou
+      `#id` si le profil Telegram est incomplet).
+- [ ] `N` structuré dans l’ordre exact des 5 composants
+      `N:Nom;Prénom;DeuxièmePrénom;Préfixe;Suffixe` (composants absents laissés vides).
+- [ ] `UID` unique et **stable** par contact (UUIDv4 dérivé de l’identifiant Telegram ou
+      stocké en base) pour éviter les doublons en CardDAV.
+- [ ] `TEL` au format international **E.164** (`tel:+33612345678`, sans espaces ni
+      points), avec `TYPE` adapté (`CELL`, `VOICE`, `HOME`, `WORK`).
+- [ ] `EMAIL` en `TYPE=HOME,INTERNET` (ou `WORK`) quand connu.
+- [ ] `URL`/`IMPP` pour un `@username` Telegram ; `NOTE` pour le libellé affiché ou
+      l’identifiant Telegram (`tg://user?id=…`).
+- [ ] Échappement des caractères spéciaux dans les valeurs texte (`FN`, `N`, `ORG`,
+      `ADR`, `NOTE`) : `,` → `\,`, `;` → `\;`, `\` → `\\`, retour à la ligne → `\n`
+      littéral.
+- [ ] `ADR` sur les 7 composants
+      `ADR;TYPE=…:boîte;extension;rue;ville;région;code postal;pays` (composants inconnus
+      vides, jamais décalés).
+- [ ] `REV` en UTC basique `YYYYMMDDTHHMMSSZ`, mis à jour à chaque génération.
+- [ ] Aucun champ propriétaire (`X-…`, `item1.…`, `PHOTO` base64…) écrit ; à l’import
+      d’un `.vcf` externe, les préfixes `X-`/`itemN.` sont ignorés proprement.
+- [ ] `PHOTO` : ignorée par défaut ; si option activée, miniature JPEG 256×256 ou
+      400×400 embarquée ou URL, jamais une image pleine résolution.
+
+### Source, sortie et options
+
+- [ ] Source des contacts documentée (contacts Telegram du compte, votants/participants
+      d’un sondage) avec mapping des champs (`first_name`+`last_name` → `N`,
+      `display_name` → `FN`, téléphone → `TEL` E.164, `username` → `URL`/`IMPP`).
+- [ ] Exclusion de l’opérateur (compte de la session) et des doublons (même `UID` ou
+      même téléphone normalisé).
+- [ ] Écriture dans `export_dir` (chemin injecté, comme l’export CSV), nom de fichier
+      horodaté, alternative `bytes` pour le pont mobile, purge liée à
+      `export_retention`.
+- [ ] Point d’entrée : commande CLI/POC (`poc-mtproto export-contacts <chat_id>`) et
+      future API du pont mobile, sans réseau pour la sérialisation.
+
+### Tests
+
+- [ ] Golden files de référence (contact complet, sans téléphone, nom vide, accents et
+      emoji, notes longues avec repli > 75 octets, caractères à échapper).
+- [ ] Vérifications automatisées : UTF-8 sans BOM, CRLF partout, `BEGIN`/`END` équilibrés,
+      `VERSION:4.0` unique, `FN` non vide, `N` à 5 composants, `TEL` E.164 valide,
+      `UID` uniques dans un même fichier et stables entre deux générations.
+- [ ] Test de relecture (parseur vCard de test intégré) : un fichier généré se relit sans
+      perte sur les champs émis.
+- [ ] Test d’import tolérant : fichier externe avec `X-…`/`itemN.`/`PHOTO` base64 ignoré
+      sans erreur.
+
 ## Étape 3 — Runtime et CLI headless
 
 - [ ] `UserbotController` : `start/stop/restart`, statut, événements broadcast,
