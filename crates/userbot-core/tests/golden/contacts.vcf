@@ -1,0 +1,24 @@
+BEGIN:VCARD
+VERSION:4.0
+UID:urn:uuid:74677261-6d75-8372-8000-00000000007b
+FN:Claire Dupont
+N:Dupont;Claire;;;
+TEL;VALUE=uri;TYPE=cell,voice:tel:+33612345678
+EMAIL:claire.dupont@example.com
+URL:https://t.me/claire
+NOTE:Telegram tg://user?id=123
+REV:20261223T002200Z
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+UID:urn:uuid:74677261-6d75-8372-8000-0000000001c8
+FN:Élodie 😀 Dupont\, « test »
+N:;;;;
+ORG:ACME\; Studio
+ADR;TYPE=home:;;1 place du Marché;Lorient;;56100;France
+URL:https://t.me/elodie_test
+PHOTO;VALUE=uri:https://example.org/photo.jpg
+NOTE:Note longue pour vérifier le repli des lignes au-delà de soixante-qu
+ inze octets sans couper les accents ni les emoji 😀.
+REV:20261223T002200Z
+END:VCARD

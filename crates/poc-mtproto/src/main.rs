@@ -109,6 +109,27 @@ enum Command {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    /// Exporte des contacts en vCard 4.0 (.vcf) : carnet Telegram, participants ou votants
+    ExportContacts {
+        /// Chat source (participants du chat, ou sondage avec --poll-message-id)
+        #[arg(allow_hyphen_values = true)]
+        chat_id: Option<i64>,
+        /// Message du sondage dont exporter les votants
+        #[arg(long)]
+        poll_message_id: Option<i32>,
+        /// Option du sondage (base64, ex. MA==)
+        #[arg(long)]
+        option_base64: Option<String>,
+        /// Exporte les votants de toutes les options du sondage
+        #[arg(long)]
+        all_options: bool,
+        /// Chemin de sortie explicite (sinon EXPORT_DIR horodaté)
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// N'écrit aucun fichier, affiche seulement le résumé
+        #[arg(long)]
+        dry_run: bool,
+    },
     Link {
         #[arg(allow_hyphen_values = true)]
         chat_id: i64,
@@ -403,16 +424,19 @@ struct ListenerServices {
 ///
 /// Le POC ne publie pas de configuration : il dérive `RuntimeConfig` de l'environnement
 /// du fichier `--env-file`, ouvre la base indiquée et y applique les migrations.
-async fn build_listener_services(
-    env: &EnvMap,
-    gateway: Arc<dyn TelegramGateway>,
-) -> Result<ListenerServices> {
+fn runtime_config_from_env(env: &EnvMap) -> Result<RuntimeConfig> {
     let base = std::env::current_dir()?;
     let mut values = env.values_clone();
     // La session est gérée par le POC lui-même (fichier `--session`).
     values.insert("TELEGRAM_AUTOCONNECT".to_owned(), "false".to_owned());
-    let config = RuntimeConfig::from_map(&values, &base)
-        .map_err(|error| core_to_anyhow(CoreError::from(error)))?;
+    RuntimeConfig::from_map(&values, &base).map_err(|error| core_to_anyhow(CoreError::from(error)))
+}
+
+async fn build_listener_services(
+    env: &EnvMap,
+    gateway: Arc<dyn TelegramGateway>,
+) -> Result<ListenerServices> {
+    let config = runtime_config_from_env(env)?;
     let pool = userbot_core::db::connect(&config.db_path)
         .await
         .map_err(core_to_anyhow)?;
@@ -850,6 +874,124 @@ async fn cmd_export(
     }))
 }
 
+struct ExportContactsRequest {
+    chat_id: Option<i64>,
+    poll_message_id: Option<i32>,
+    option_base64: Option<String>,
+    all_options: bool,
+    output: Option<PathBuf>,
+    dry_run: bool,
+}
+
+async fn cmd_export_contacts(cli: &Cli, request: ExportContactsRequest) -> Result<()> {
+    let ctx = SessionContext::load(cli).await?;
+    let config = runtime_config_from_env(&ctx.env)?;
+    let gateway = ctx.connect().await?;
+    ensure_authorized(&gateway).await?;
+    let self_id = gateway.self_id().await.map_err(telegram_to_anyhow)?;
+    let now = userbot_core::time::TimestampMillis::now();
+
+    let (selection, source) = match (
+        request.chat_id,
+        request.poll_message_id,
+        request.option_base64.as_deref(),
+        request.all_options,
+    ) {
+        (Some(chat_id), Some(message_id), option, all) if option.is_some() || all => {
+            let chat_id = ChatId(chat_id);
+            let message_id = MessageId(message_id);
+            let voters = if all {
+                let snapshot = gateway
+                    .get_poll_message(chat_id, message_id)
+                    .await
+                    .map_err(telegram_to_anyhow)?
+                    .ok_or_else(|| anyhow!("sondage introuvable"))?;
+                let options: Vec<OptionBytes> = snapshot
+                    .options
+                    .into_iter()
+                    .map(|option| option.option)
+                    .collect();
+                gateway
+                    .get_poll_voters_all(chat_id, message_id, &options)
+                    .await
+                    .map_err(telegram_to_anyhow)?
+            } else {
+                let option = OptionBytes::from_base64(option.unwrap_or_default())
+                    .map_err(telegram_to_anyhow)?;
+                gateway
+                    .get_poll_voters(chat_id, message_id, option)
+                    .await
+                    .map_err(telegram_to_anyhow)?
+            };
+            let entries: Vec<_> = voters
+                .map(|voters| voters.voters.into_iter().collect())
+                .unwrap_or_default();
+            (
+                userbot_core::export::contacts_from_profiles(&entries, self_id, now),
+                "poll_voters",
+            )
+        }
+        (Some(chat_id), None, _, _) => {
+            let audience = gateway
+                .get_chat_audience(ChatId(chat_id))
+                .await
+                .map_err(telegram_to_anyhow)?;
+            let entries: Vec<_> = audience
+                .members
+                .into_iter()
+                .map(|(user_id, member)| (user_id, member.profile))
+                .collect();
+            (
+                userbot_core::export::contacts_from_profiles(&entries, self_id, now),
+                "chat_audience",
+            )
+        }
+        (None, None, _, _) => {
+            let contacts = gateway.get_contacts().await.map_err(telegram_to_anyhow)?;
+            (
+                userbot_core::export::contacts_from_telegram(&contacts, self_id, now),
+                "telegram_contacts",
+            )
+        }
+        _ => bail!("--chat-id et --poll-message-id doivent être fournis ensemble"),
+    };
+    let rendered = userbot_core::export::render_file(&selection.contacts);
+
+    let mut purged = 0usize;
+    let path = if request.dry_run {
+        None
+    } else if let Some(output) = request.output {
+        if let Some(parent) = output
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("création du répertoire {}", parent.display()))?;
+        }
+        std::fs::write(&output, rendered.as_bytes())
+            .with_context(|| format!("écriture vCard {}", output.display()))?;
+        Some(output)
+    } else {
+        let files = userbot_core::export::ExportFiles::from_config(&config);
+        let path = files
+            .write("contacts", "vcf", rendered.as_bytes(), now)
+            .await
+            .map_err(core_to_anyhow)?;
+        purged = files.purge_expired(now).await.map_err(core_to_anyhow)?;
+        Some(path)
+    };
+
+    emit(json!({
+        "written": path.is_some(),
+        "file": path,
+        "contacts": selection.contacts.len(),
+        "skipped": selection.skipped,
+        "source": source,
+        "bytes": rendered.len(),
+        "purged": purged,
+    }))
+}
+
 async fn cmd_link(cli: &Cli, chat_id: i64, message_id: i32) -> Result<()> {
     let ctx = SessionContext::load(cli).await?;
     let gateway = ctx.connect().await?;
@@ -1092,6 +1234,27 @@ async fn main() -> Result<()> {
             reply_to,
             file,
         } => cmd_export(&cli, *chat_id, *reply_to, file.clone()).await,
+        Command::ExportContacts {
+            chat_id,
+            poll_message_id,
+            option_base64,
+            all_options,
+            output,
+            dry_run,
+        } => {
+            cmd_export_contacts(
+                &cli,
+                ExportContactsRequest {
+                    chat_id: *chat_id,
+                    poll_message_id: *poll_message_id,
+                    option_base64: option_base64.clone(),
+                    all_options: *all_options,
+                    output: output.clone(),
+                    dry_run: *dry_run,
+                },
+            )
+            .await
+        }
         Command::Link {
             chat_id,
             message_id,

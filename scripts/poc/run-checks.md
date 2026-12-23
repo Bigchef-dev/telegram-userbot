@@ -123,6 +123,24 @@ cargo test --workspace --all-features --locked
   Elle couvre notamment `get_poll_voters` (public/anonime), les ids inrécupérables et la
   livraison réelle d'une tâche due + d'une tâche restée `SENDING` après crash.
 
+### 2 ter. Export de contacts vCard 4.0
+
+```bash
+$BIN --env-file $ENV export-contacts --output /tmp/contacts.vcf
+$BIN --env-file $ENV export-contacts <chat_id> --output /tmp/participants.vcf
+$BIN --env-file $ENV export-contacts <chat_id> --poll-message-id <id> \
+  --option-base64 MA== --output /tmp/votants.vcf
+```
+
+- **Attendu** : résumé JSON `{"written": true, "contacts": N, "skipped": S, "source":
+  "telegram_contacts|chat_audience|poll_voters", "bytes": B}` ; fichier UTF-8 sans BOM,
+  lignes CRLF ≤ 75 octets, `BEGIN:VCARD`/`VERSION:4.0`/`FN`/`N`/`UID`/`REV`/`END:VCARD`,
+  `TEL;VALUE=uri;TYPE=cell,voice:tel:+…` en E.164.
+- Sans `--output` : fichier `contacts-AAAAMMJJ-HHMMSS.vcf` dans `EXPORT_DIR` (0600) et
+  purge des exports plus vieux que `EXPORT_RETENTION_DAYS` ; `--dry-run` n'écrit rien.
+- Contrôle rapide : `grep -c '^BEGIN:VCARD' fichier.vcf` = nombre de contacts ; aucun
+  `X-`, `item1.` ou `PHOTO` base64.
+
 ### 3. Sondage public : métadonnées et octets d'option
 
 Test complet auto-porteur (envoie un sondage public à soi-même dans les messages

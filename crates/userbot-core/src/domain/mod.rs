@@ -96,6 +96,29 @@ pub struct IncomingMessage {
 }
 
 /// Profil affichable d'un utilisateur Telegram.
+/// Contact du carnet d'adresses Telegram (ou utilisateur issu d'une audience).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TelegramContact {
+    pub user_id: TelegramUserId,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub username: Option<String>,
+    /// Numéro tel que fourni par Telegram (souvent international sans `+`).
+    pub phone: Option<String>,
+}
+
+impl TelegramContact {
+    pub fn new(user_id: TelegramUserId) -> Self {
+        Self {
+            user_id,
+            first_name: None,
+            last_name: None,
+            username: None,
+            phone: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Profile {
     pub display_name: Option<String>,

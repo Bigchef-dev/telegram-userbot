@@ -159,6 +159,7 @@ cargo run -p poc-mtproto -- --env-file .env listen --include-incoming --reply-co
 cargo run -p poc-mtproto -- --env-file .env link <chat_id> <message_id>
 cargo run -p poc-mtproto -- --env-file .env dm <chat_id> "Texte"
 cargo run -p poc-mtproto -- --env-file .env export <chat_id>
+cargo run -p poc-mtproto -- --env-file .env export-contacts --output contacts.vcf
 cargo run -p poc-mtproto -- --env-file .env participants <chat_id>
 cargo run -p poc-mtproto -- --env-file .env poll-inspect <chat_id> <message_id>
 cargo run -p poc-mtproto -- --env-file .env poll-votes <chat_id> <message_id> --all
@@ -225,6 +226,34 @@ vérification est décrite dans
 Validation de la configuration d'environnement :
 `cargo run -p userbot-cli -- --env-file .env check-config` (les secrets ne sont jamais
 affichés). Simulation d'une commande : `cargo run -p userbot-cli -- command ".help"`.
+
+## Export de contacts (vCard 4.0)
+
+`poc-mtproto export-contacts` génère un fichier `.vcf` **vCard 4.0** (RFC 6350), UTF-8
+sans BOM, retours à la ligne CRLF et lignes repliées au-delà de 75 octets :
+
+- carnet d'adresses Telegram du compte : `export-contacts` ;
+- participants d'un supergroupe/canal : `export-contacts <chat_id>` ;
+- votants d'un sondage : `export-contacts <chat_id> --poll-message-id <id> --option-base64 MA==`
+  (ou `--all-options` pour toutes les options).
+
+```bash
+cargo run -p poc-mtproto -- --env-file .env export-contacts --output contacts.vcf
+cargo run -p poc-mtproto -- --env-file .env export-contacts -100… --output participants.vcf
+cargo run -p poc-mtproto -- --env-file .env export-contacts -100… \
+  --poll-message-id 14153 --option-base64 NA== --output votants.vcf
+```
+
+Sans `--output`, le fichier est écrit dans `EXPORT_DIR` sous `contacts-AAAAMMJJ-HHMMSS.vcf`
+(permissions `0600` sur Unix) et les exports plus vieux que `EXPORT_RETENTION_DAYS` sont
+purgés. `--dry-run` n'écrit rien et affiche le résumé JSON.
+
+Garanties : `VERSION:4.0` unique par fichier, `FN` toujours renseigné, `N` à 5 composants,
+`UID` stable par compte (UUID dérivé de l'identifiant Telegram, identique d'un export à
+l'autre pour CardDAV), `TEL;VALUE=uri;TYPE=cell,voice:tel:+33…` en E.164 (un numéro local
+commençant par `0` est ignoré), échappement `\,` `\;` `\\` `\n`, `ADR` à 7 composants,
+`REV` en UTC basique, photo en URL uniquement (jamais de base64), opérateur exclu et
+doublons (même UID ou même téléphone normalisé) retirés.
 
 ## VS Code
 

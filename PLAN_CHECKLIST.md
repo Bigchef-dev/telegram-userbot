@@ -202,68 +202,70 @@ Les cases cochées correspondent à du travail implémenté et vérifié.
 
 Nouvel export hors parité NestJS : générer des fichiers `.vcf` **vCard 4.0** (RFC 6350)
 propres et importables partout (Nextcloud, Thunderbird, Android/DAVx⁵, iOS, Google
-Contacts, Proton). Décisions par défaut à valider à l’implémentation : une seule version
-par fichier (4.0, pas de mélange 3.0/4.0), pas de variante 3.0 sauf besoin client avéré.
+Contacts, Proton). Une seule version par fichier (4.0, pas de mélange 3.0/4.0).
 
 ### Format et encodage
 
-- [ ] UTF-8 **sans BOM**.
-- [ ] Fins de ligne **CRLF** (`\r\n`) uniquement, y compris la dernière ligne.
-- [ ] Repli des lignes (folding) au-delà de **75 octets** : `\r\n` + espace (une ligne
-      logique peut être repliée sur plusieurs lignes, jamais coupée au milieu d’un
-      caractère UTF-8).
-- [ ] Une carte par contact : `BEGIN:VCARD` … `END:VCARD`, `VERSION:4.0` en premier
-      (ou juste après `BEGIN`), aucun champ vide inutile.
+- [x] UTF-8 **sans BOM**.
+- [x] Fins de ligne **CRLF** (`\r\n`) uniquement, y compris la dernière ligne.
+- [x] Repli des lignes (folding) au-delà de **75 octets** : `\r\n` + espace, sans couper
+      un caractère UTF-8 (accents, emoji).
+- [x] Une carte par contact : `BEGIN:VCARD` … `END:VCARD`, `VERSION:4.0` en premier.
 
 ### Champs et valeurs
 
-- [ ] `FN` (Formatted Name) obligatoire, jamais vide (repli sur `N`, `@username` ou
-      `#id` si le profil Telegram est incomplet).
-- [ ] `N` structuré dans l’ordre exact des 5 composants
-      `N:Nom;Prénom;DeuxièmePrénom;Préfixe;Suffixe` (composants absents laissés vides).
-- [ ] `UID` unique et **stable** par contact (UUIDv4 dérivé de l’identifiant Telegram ou
-      stocké en base) pour éviter les doublons en CardDAV.
-- [ ] `TEL` au format international **E.164** (`tel:+33612345678`, sans espaces ni
-      points), avec `TYPE` adapté (`CELL`, `VOICE`, `HOME`, `WORK`).
-- [ ] `EMAIL` en `TYPE=HOME,INTERNET` (ou `WORK`) quand connu.
-- [ ] `URL`/`IMPP` pour un `@username` Telegram ; `NOTE` pour le libellé affiché ou
-      l’identifiant Telegram (`tg://user?id=…`).
-- [ ] Échappement des caractères spéciaux dans les valeurs texte (`FN`, `N`, `ORG`,
-      `ADR`, `NOTE`) : `,` → `\,`, `;` → `\;`, `\` → `\\`, retour à la ligne → `\n`
-      littéral.
-- [ ] `ADR` sur les 7 composants
-      `ADR;TYPE=…:boîte;extension;rue;ville;région;code postal;pays` (composants inconnus
-      vides, jamais décalés).
-- [ ] `REV` en UTC basique `YYYYMMDDTHHMMSSZ`, mis à jour à chaque génération.
-- [ ] Aucun champ propriétaire (`X-…`, `item1.…`, `PHOTO` base64…) écrit ; à l’import
-      d’un `.vcf` externe, les préfixes `X-`/`itemN.` sont ignorés proprement.
-- [ ] `PHOTO` : ignorée par défaut ; si option activée, miniature JPEG 256×256 ou
-      400×400 embarquée ou URL, jamais une image pleine résolution.
+- [x] `FN` (Formatted Name) obligatoire, jamais vide (repli `N`, `@username`, téléphone
+      ou `#id` si le profil Telegram est incomplet).
+- [x] `N` structuré dans l’ordre `N:Nom;Prénom;DeuxièmePrénom;Préfixe;Suffixe`
+      (composants absents laissés vides ; nom affiché découpé au dernier espace).
+- [x] `UID` unique et **stable** par contact : UUID v8 (RFC 9562) dérivé de l’identifiant
+      Telegram (`tgramusr` + id) — même UID à chaque export, aucun doublon en CardDAV,
+      sans dépendance de hachage supplémentaire (`sha1_smol` évité, `deny.toml` inchangé).
+- [x] `TEL` en **E.164** (`TEL;VALUE=uri;TYPE=cell,voice:tel:+33612345678`), normalisation
+      des espaces/points/tirets/`00` ; numéro local (`0…`) ou hors bornes ignoré.
+- [x] `EMAIL` quand connu (sans `TYPE`, aucune source e-mail dans les contacts Telegram).
+- [x] `URL` pour un `@username` Telegram (`https://t.me/<username>`) ; `NOTE` =
+      `Telegram tg://user?id=…` ; `IMPP` non utilisé.
+- [x] Échappement des valeurs texte (`FN`, `N`, `ORG`, `ADR`, `NOTE`) : `,` → `\,`,
+      `;` → `\;`, `\` → `\\`, retour à la ligne → `\n` littéral.
+- [x] `ADR` sur les 7 composants `ADR;TYPE=…:boîte;extension;rue;ville;région;code
+      postal;pays` (rendu et relecture respectent l’ordre, `;` d’une composante échappé).
+- [x] `REV` en UTC basique `YYYYMMDDTHHMMSSZ`, régénéré à chaque export.
+- [x] Aucun champ propriétaire (`X-…`, `item1.…`) ni photo base64 écrit ; à l’import d’un
+      `.vcf` externe, `X-…` ignoré, groupes `itemN.` retirés, `PHOTO` base64 ignorée.
+- [x] `PHOTO` : URL uniquement (`PHOTO;VALUE=uri:https://…`), jamais de base64 embarqué.
 
 ### Source, sortie et options
 
-- [ ] Source des contacts documentée (contacts Telegram du compte, votants/participants
-      d’un sondage) avec mapping des champs (`first_name`+`last_name` → `N`,
-      `display_name` → `FN`, téléphone → `TEL` E.164, `username` → `URL`/`IMPP`).
-- [ ] Exclusion de l’opérateur (compte de la session) et des doublons (même `UID` ou
-      même téléphone normalisé).
-- [ ] Écriture dans `export_dir` (chemin injecté, comme l’export CSV), nom de fichier
-      horodaté, alternative `bytes` pour le pont mobile, purge liée à
-      `export_retention`.
-- [ ] Point d’entrée : commande CLI/POC (`poc-mtproto export-contacts <chat_id>`) et
-      future API du pont mobile, sans réseau pour la sérialisation.
+- [x] Sources : carnet Telegram du compte (`contacts.getContacts` → `get_contacts`),
+      participants d’un chat (`get_chat_audience`), votants d’un sondage
+      (`get_poll_voters` / `get_poll_voters_all`), toutes via `contacts_from_telegram` /
+      `contacts_from_profiles` (`first_name`+`last_name` → `N`, `display_name` → `FN`,
+      téléphone → `TEL` E.164, `username` → `URL`).
+- [x] Exclusion de l’opérateur (compte de la session) et des doublons (même `UID` ou même
+      téléphone normalisé), tri stable par identifiant.
+- [x] Écriture dans `export_dir` (`ExportFiles::from_config`), nom horodaté
+      `contacts-AAAAMMJJ-HHMMSS.vcf`, permissions `0600` (Unix), alternative octets
+      `render_file_bytes`, purge liée à `export_retention`.
+- [x] Point d’entrée : `poc-mtproto export-contacts [chat_id] [--poll-message-id …]
+      [--option-base64 … | --all-options] [--output …] [--dry-run]` ; sérialisation pure
+      sans réseau (API du pont mobile à l’Étape 5).
 
 ### Tests
 
-- [ ] Golden files de référence (contact complet, sans téléphone, nom vide, accents et
-      emoji, notes longues avec repli > 75 octets, caractères à échapper).
-- [ ] Vérifications automatisées : UTF-8 sans BOM, CRLF partout, `BEGIN`/`END` équilibrés,
-      `VERSION:4.0` unique, `FN` non vide, `N` à 5 composants, `TEL` E.164 valide,
-      `UID` uniques dans un même fichier et stables entre deux générations.
-- [ ] Test de relecture (parseur vCard de test intégré) : un fichier généré se relit sans
+- [x] Golden de référence versionné (`crates/userbot-core/tests/golden/contacts.vcf`) :
+      contact complet, accents, emoji, caractères échappés, `ORG`, `ADR`, `PHOTO` URL,
+      note longue repliée, nom vide.
+- [x] Vérifications automatisées : UTF-8 sans BOM, CRLF partout, `BEGIN`/`END` équilibrés,
+      `VERSION:4.0`, `FN` non vide, `N` à 5 composants, `TEL` E.164 valide, `UID` uniques
+      et stables, repli ≤ 75 octets.
+- [x] Relecture par `parse_vcards` (dépliage, déséchappement) : fichier généré relu sans
       perte sur les champs émis.
-- [ ] Test d’import tolérant : fichier externe avec `X-…`/`itemN.`/`PHOTO` base64 ignoré
-      sans erreur.
+- [x] Import tolérant : fichier externe avec `X-…`, `item1.`, `PHOTO` base64 ignoré sans
+      erreur.
+- [x] Vérification réelle : 170 contacts exportés (0 BOM, 0 ligne > 75 octets, 170 UID
+      uniques, 93 `TEL` E.164 valides), 2 votants d’un sondage exportés, `--dry-run` sans
+      écriture.
 
 ## Étape 3 — Runtime et CLI headless
 

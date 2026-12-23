@@ -75,6 +75,18 @@ impl TimestampMillis {
             .map(Self)
     }
 
+    /// Format UTC basique ISO 8601 (`YYYYMMDDTHHMMSSZ`), utilisé par `REV` vCard.
+    pub fn to_utc_basic(self) -> String {
+        let total_seconds = self.0.div_euclid(1000);
+        let days = total_seconds.div_euclid(86_400);
+        let seconds_of_day = total_seconds.rem_euclid(86_400);
+        let (year, month, day) = civil_from_days(days);
+        let hour = seconds_of_day / 3600;
+        let minute = (seconds_of_day % 3600) / 60;
+        let second = seconds_of_day % 60;
+        format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+    }
+
     /// Formatage RFC 3339 (`YYYY-MM-DDTHH:MM:SS.mmmZ`), sans dépendance externe.
     pub fn to_rfc3339(self) -> String {
         let millis_of_second = self.0.rem_euclid(1000);
@@ -220,6 +232,19 @@ mod tests {
         assert_eq!(
             TimestampMillis(-1_000).to_rfc3339(),
             "1969-12-31T23:59:59.000Z"
+        );
+    }
+
+    #[test]
+    fn formats_basic_utc_timestamps() {
+        assert_eq!(TimestampMillis(0).to_utc_basic(), "19700101T000000Z");
+        assert_eq!(
+            TimestampMillis(1_700_000_000_000).to_utc_basic(),
+            "20231114T221320Z"
+        );
+        assert_eq!(
+            TimestampMillis(1_792_710_317_916).to_utc_basic(),
+            "20261022T230517Z"
         );
     }
 

@@ -3,7 +3,8 @@ use tokio::sync::broadcast;
 
 use crate::domain::{
     ChatAudience, ChatId, IncomingMessage, MessageId, OptionBytes, PollSnapshot, PollVoters,
-    Profile, SendFileRequest, SendMessageRequest, SentMessage, TelegramError, TelegramUserId,
+    Profile, SendFileRequest, SendMessageRequest, SentMessage, TelegramContact, TelegramError,
+    TelegramUserId,
 };
 
 #[async_trait]
@@ -40,5 +41,7 @@ pub trait TelegramGateway: Send + Sync + 'static {
         options: &[OptionBytes],
     ) -> Result<Option<PollVoters>, TelegramError>;
     async fn get_chat_audience(&self, chat_id: ChatId) -> Result<ChatAudience, TelegramError>;
+    /// Carnet d'adresses du compte (contacts enregistrés, profils fournis par Telegram).
+    async fn get_contacts(&self) -> Result<Vec<TelegramContact>, TelegramError>;
     async fn build_message_link(&self, chat_id: ChatId, message_id: MessageId) -> Option<String>;
 }

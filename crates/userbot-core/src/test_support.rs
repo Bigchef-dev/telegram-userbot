@@ -13,7 +13,8 @@ use tokio::sync::broadcast;
 use crate::db::{connect, run_migrations};
 use crate::domain::{
     ChatAudience, ChatId, IncomingMessage, MessageId, OptionBytes, PollSnapshot, PollVoters,
-    Profile, SendFileRequest, SendMessageRequest, SentMessage, TelegramError, TelegramUserId,
+    Profile, SendFileRequest, SendMessageRequest, SentMessage, TelegramContact, TelegramError,
+    TelegramUserId,
 };
 use crate::telegram::TelegramGateway;
 
@@ -48,6 +49,7 @@ pub struct FakeTelegramGateway {
     poll_voters_error: Mutex<Option<TelegramError>>,
     audience: Mutex<ChatAudience>,
     profile: Mutex<Option<Profile>>,
+    contacts: Mutex<Vec<TelegramContact>>,
     link: Mutex<Option<String>>,
     sent_messages: Mutex<Vec<SendMessageRequest>>,
     sent_files: Mutex<Vec<SendFileRequest>>,
@@ -72,6 +74,7 @@ impl FakeTelegramGateway {
                 total: Some(0),
             }),
             profile: Mutex::new(None),
+            contacts: Mutex::new(Vec::new()),
             link: Mutex::new(None),
             sent_messages: Mutex::new(Vec::new()),
             sent_files: Mutex::new(Vec::new()),
@@ -103,6 +106,11 @@ impl FakeTelegramGateway {
             self_id: Some(self_id),
             ..self
         }
+    }
+
+    pub fn with_contacts(self, contacts: Vec<TelegramContact>) -> Self {
+        *self.contacts.lock().unwrap() = contacts;
+        self
     }
 
     pub fn with_profile(self, profile: Profile) -> Self {
@@ -250,6 +258,10 @@ impl TelegramGateway for FakeTelegramGateway {
 
     async fn get_chat_audience(&self, _chat_id: ChatId) -> Result<ChatAudience, TelegramError> {
         Ok(self.audience.lock().unwrap().clone())
+    }
+
+    async fn get_contacts(&self) -> Result<Vec<TelegramContact>, TelegramError> {
+        Ok(self.contacts.lock().unwrap().clone())
     }
 
     async fn build_message_link(&self, _chat_id: ChatId, _message_id: MessageId) -> Option<String> {

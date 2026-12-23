@@ -16,7 +16,7 @@ use tokio::sync::{RwLock, broadcast};
 use crate::domain::{
     ChatAudience, ChatAudienceMember, ChatId, IncomingMessage, MessageId, OptionBytes,
     PollOptionSnapshot, PollSnapshot, PollVoters, Profile, ReplyRef, SendFileRequest,
-    SendMessageRequest, SentMessage, TelegramError, TelegramUserId,
+    SendMessageRequest, SentMessage, TelegramContact, TelegramError, TelegramUserId,
 };
 use crate::telegram::entities::{entities_from_grammers, entities_to_grammers};
 use crate::telegram::gateway::TelegramGateway;
@@ -672,6 +672,53 @@ impl TelegramGateway for GrammersGateway {
             complete: received >= total,
             total: u32::try_from(total).ok(),
         })
+    }
+
+    async fn get_contacts(&self) -> Result<Vec<TelegramContact>, TelegramError> {
+        let response = self
+            .client
+            .invoke(&tl::functions::contacts::GetContacts { hash: 0 })
+            .await
+            .map_err(map_invocation_error)?;
+        let tl::enums::contacts::Contacts::Contacts(list) = response else {
+            return Ok(Vec::new());
+        };
+
+        let mut profiles: HashMap<i64, TelegramContact> = HashMap::new();
+        let mut infos = Vec::with_capacity(list.users.len());
+        for user in &list.users {
+            if let tl::enums::User::User(raw) = user {
+                profiles.insert(
+                    raw.id,
+                    TelegramContact {
+                        user_id: TelegramUserId(raw.id),
+                        first_name: raw.first_name.clone(),
+                        last_name: raw.last_name.clone(),
+                        username: raw.username.clone(),
+                        phone: raw.phone.clone(),
+                    },
+                );
+            }
+            infos.push(PeerInfo::from(user));
+        }
+        if !infos.is_empty() {
+            self.session
+                .cache_peers(infos)
+                .await
+                .map_err(map_session_error)?;
+        }
+
+        let mut contacts = Vec::with_capacity(list.contacts.len());
+        for entry in list.contacts {
+            let tl::enums::Contact::Contact(contact) = entry;
+            contacts.push(
+                profiles
+                    .get(&contact.user_id)
+                    .cloned()
+                    .unwrap_or_else(|| TelegramContact::new(TelegramUserId(contact.user_id))),
+            );
+        }
+        Ok(contacts)
     }
 
     async fn build_message_link(&self, chat_id: ChatId, message_id: MessageId) -> Option<String> {
